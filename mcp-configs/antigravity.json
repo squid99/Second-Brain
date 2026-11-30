@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "second-brain": {
+      "command": "C:\\Users\\Goktu\\obsidian\\.venv\\Scripts\\python.exe",
+      "args": [
+        "C:\\Users\\Goktu\\obsidian\\mcp_server\\server.py"
+      ],
+      "env": {
+        "BRAIN_AGENT_NAME": "antigravity"
+      }
+    }
+  }
+}

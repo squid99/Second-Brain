@@ -1,0 +1,25 @@
+# Python & Virtual Environment
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local Embedding Models (~67 MB ONNX cache)
+.models/
+
+# Frontend dependencies & build artifacts
+frontend/node_modules/
+frontend/dist/
+
+# Tauri Rust build artifacts
+src-tauri/target/
+
+# Private Vault Contents (stored in separate private Git repository!)
+vault/
+
+# Temporary & OS files
+*.tmp
+*.log
+.DS_Store
+Thumbs.db
+HANDOFF.md

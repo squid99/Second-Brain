@@ -1,0 +1,570 @@
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { api } from "../api";
+import { useStore } from "../store";
+import { onNoteEvent } from "../ws";
+import type { GraphInsights, SearchHit, SearchMode, TrashItem, TreeNode } from "../types";
+
+interface CtxMenuState {
+  x: number;
+  y: number;
+  id: string;
+  name: string;
+}
+
+export default function Sidebar() {
+  const [tab, setTab] = useState<"files" | "tags" | "search" | "insights">("files");
+  const tree = useStore((s) => s.tree);
+  const notes = useStore((s) => s.notes);
+  const tags = useStore((s) => s.tags);
+  const openId = useStore((s) => s.openId);
+  const open = useStore((s) => s.open);
+  const focus = useStore((s) => s.focus);
+  const filters = useStore((s) => s.filters);
+  const setFilters = useStore((s) => s.setFilters);
+  const refreshMeta = useStore((s) => s.refreshMeta);
+  const loadGraph = useStore((s) => s.loadGraph);
+  const notify = useStore((s) => s.notify);
+
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [query, setQuery] = useState("");
+  const [mode, setMode] = useState<SearchMode>("hybrid");
+  const [results, setResults] = useState<SearchHit[]>([]);
+  const [searching, setSearching] = useState(false);
+
+  // Drag-and-drop note state
+  const [dragNoteId, setDragNoteId] = useState<string | null>(null);
+  const [dropFolder, setDropFolder] = useState<string | null>(null);
+
+  // Structural insights state
+  const [insights, setInsights] = useState<GraphInsights | null>(null);
+
+  // Context menu & Trash drawer
+  const [ctxMenu, setCtxMenu] = useState<CtxMenuState | null>(null);
+  const [trashOpen, setTrashOpen] = useState(false);
+  const [trashItems, setTrashItems] = useState<TrashItem[]>([]);
+
+  const authorById = useMemo(() => {
+    const m = new Map<string, { author: "ai" | "human"; protected?: boolean; private?: boolean }>();
+    for (const n of notes) m.set(n.id, { author: n.author, protected: n.protected, private: n.private });
+    return m;
+  }, [notes]);
+
+  const fetchTrash = useCallback(() => {
+    api
+      .trash()
+      .then((items) => setTrashItems(items))
+      .catch(() => {});
+  }, []);
+
+  const fetchInsights = useCallback(() => {
+    api
+      .insights()
+      .then((res) => setInsights(res))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    fetchTrash();
+    const unsub = onNoteEvent((e) => {
+      if (e.type === "note.deleted" || e.type === "note.created") {
+        fetchTrash();
+      }
+      if (tab === "insights") fetchInsights();
+    });
+    return () => {
+      unsub();
+    };
+  }, [fetchTrash, fetchInsights, tab]);
+
+  useEffect(() => {
+    if (tab === "insights") fetchInsights();
+  }, [tab, fetchInsights]);
+
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const close = () => setCtxMenu(null);
+    window.addEventListener("click", close);
+    return () => window.removeEventListener("click", close);
+  }, [ctxMenu]);
+
+  useEffect(() => {
+    if (tab !== "search") return;
+    const q = query.trim();
+    if (!q) {
+      setResults([]);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setSearching(true);
+      api
+        .search(q, mode, 12, true)
+        .then((r) => setResults(r))
+        .catch(() => {})
+        .finally(() => setSearching(false));
+    }, 240);
+    return () => clearTimeout(timer);
+  }, [query, mode, tab]);
+
+  const handleNewNote = async () => {
+    const raw = window.prompt("New note title (or folder/title):");
+    if (!raw || !raw.trim()) return;
+    const clean = raw.trim().replace(/\\/g, "/");
+    const parts = clean.split("/");
+    const title = parts.pop()!;
+    const folder = parts.join("/");
+    try {
+      const created = await api.create(title, folder);
+      await refreshMeta();
+      open(created.id, true);
+    } catch (e: any) {
+      notify("Could not create note", e?.message || "Error", "warn");
+    }
+  };
+
+  const handleNewFolder = async () => {
+    const path = window.prompt("New folder path:");
+    if (!path || !path.trim()) return;
+    try {
+      await api.folder(path.trim());
+      await refreshMeta();
+    } catch (e: any) {
+      notify("Could not create folder", e?.message || "Error", "warn");
+    }
+  };
+
+  const handleRenameNote = async (id: string, currentName: string) => {
+    const folder = id.includes("/") ? id.slice(0, id.lastIndexOf("/")) : "";
+    const nextTitle = window.prompt("Rename note to:", currentName);
+    if (!nextTitle || !nextTitle.trim() || nextTitle.trim() === currentName) return;
+    const newId = folder ? `${folder}/${nextTitle.trim()}` : nextTitle.trim();
+    try {
+      const renamed = await api.rename(id, newId);
+      await refreshMeta();
+      if (openId === id) open(renamed.id, false);
+    } catch (e: any) {
+      notify("Could not rename note", e?.message || "Error", "warn");
+    }
+  };
+
+  const handleMoveNoteToFolder = async (noteId: string, targetFolder: string) => {
+    const stem = noteId.split("/").pop()!;
+    const cleanFolder = targetFolder.trim().replace(/^\/+|\/+$/g, "");
+    const newId = cleanFolder ? `${cleanFolder}/${stem}` : stem;
+    if (newId === noteId) return;
+    try {
+      const moved = await api.rename(noteId, newId);
+      await Promise.all([refreshMeta(), loadGraph()]);
+      notify("Moved note", `[[${moved.title}]] → ${cleanFolder || "root"}/`, "success");
+      if (openId === noteId) open(moved.id, false);
+    } catch (e: any) {
+      notify("Move failed", e?.message || "Error", "warn");
+    }
+  };
+
+  const handleDeleteNote = async (id: string, name: string) => {
+    if (!window.confirm(`Move "${name}" to trash?`)) return;
+    try {
+      await api.remove(id);
+      await refreshMeta();
+      fetchTrash();
+      if (openId === id) open(null, false);
+    } catch (e: any) {
+      notify("Could not delete note", e?.message || "Error", "warn");
+    }
+  };
+
+  const handleRestore = async (trash_id: string) => {
+    try {
+      const restored = await api.restore(trash_id);
+      await Promise.all([refreshMeta(), loadGraph()]);
+      fetchTrash();
+      notify("Restored note", `[[${restored.title}]]`, "success");
+      open(restored.id, true);
+    } catch (e: any) {
+      notify("Restore failed", e?.message || "Could not restore note", "warn");
+    }
+  };
+
+  const renderTree = (node: TreeNode, depth = 0): React.ReactNode => {
+    if (node.type === "folder") {
+      const isRoot = !node.path;
+      const isClosed = !isRoot && collapsed[node.path];
+      const isDropTarget = dropFolder === node.path && !isRoot;
+      return (
+        <div key={node.path || "__root__"}>
+          {!isRoot && (
+            <div
+              className={`tree-row ${isDropTarget ? "drop-target" : ""}`}
+              style={{ paddingLeft: 10 + depth * 14 }}
+              onClick={() =>
+                setCollapsed((c) => ({ ...c, [node.path]: !c[node.path] }))
+              }
+              onDragOver={(e) => {
+                if (dragNoteId) {
+                  e.preventDefault();
+                  setDropFolder(node.path);
+                }
+              }}
+              onDragLeave={() => {
+                if (dropFolder === node.path) setDropFolder(null);
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDropFolder(null);
+                if (dragNoteId) {
+                  handleMoveNoteToFolder(dragNoteId, node.path);
+                  setDragNoteId(null);
+                }
+              }}
+            >
+              <span className="tree-icon">{isClosed ? "▸" : "▾"}</span>
+              <span style={{ color: "var(--text)" }}>{node.name}</span>
+            </div>
+          )}
+          {!isClosed &&
+            (node.children ?? []).map((child) =>
+              renderTree(child, isRoot ? depth : depth + 1)
+            )}
+        </div>
+      );
+    }
+
+    const id = node.id || node.path;
+    const info = authorById.get(id);
+    const who = info?.author ?? "human";
+    return (
+      <div
+        key={id}
+        draggable
+        onDragStart={(e) => {
+          setDragNoteId(id);
+          e.dataTransfer.setData("text/plain", id);
+        }}
+        onDragEnd={() => {
+          setDragNoteId(null);
+          setDropFolder(null);
+        }}
+        className={`tree-row ${openId === id ? "active" : ""}`}
+        style={{ paddingLeft: 14 + depth * 14 }}
+        onClick={() => open(id, true)}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          setCtxMenu({ x: e.clientX, y: e.clientY, id, name: node.name });
+        }}
+        title="Click to open · Drag onto a folder to move · Right-click for actions"
+      >
+        <span className={`note-dot ${who}`} />
+        <span style={{ overflow: "hidden", textOverflow: "ellipsis", flex: 1 }}>
+          {node.name}
+        </span>
+        {info?.private && (
+          <span style={{ fontSize: 10 }} title="Private (hidden from AI)">
+            👁‍🗨
+          </span>
+        )}
+        {info?.protected && (
+          <span style={{ fontSize: 10 }} title="Locked (protected against AI overwrites)">
+            🔒
+          </span>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <>
+      <div className="sidebar-tabs">
+        {(["files", "tags", "search", "insights"] as const).map((t) => (
+          <button
+            key={t}
+            className={`sidebar-tab ${tab === t ? "active" : ""}`}
+            onClick={() => setTab(t)}
+          >
+            {t === "files"
+              ? "Files"
+              : t === "tags"
+              ? "Tags"
+              : t === "search"
+              ? "Search"
+              : "Hubs"}
+          </button>
+        ))}
+      </div>
+
+      {tab === "files" && (
+        <>
+          <div className="sidebar-toolbar">
+            <span style={{ fontSize: 11, color: "var(--text-faint)" }}>
+              {notes.length} notes
+            </span>
+            <div style={{ display: "flex", gap: 4 }}>
+              <button className="btn" onClick={handleNewNote}>
+                + note
+              </button>
+              <button className="btn" onClick={handleNewFolder}>
+                + folder
+              </button>
+            </div>
+          </div>
+          <div className="sidebar-body">
+            {tree ? renderTree(tree) : null}
+          </div>
+
+          <div className="trash-drawer">
+            <div
+              className="trash-header"
+              onClick={() => {
+                setTrashOpen((v) => !v);
+                fetchTrash();
+              }}
+            >
+              <span>🗑 Trash ({trashItems.length})</span>
+              <span>{trashOpen ? "▾" : "▸"}</span>
+            </div>
+            {trashOpen && (
+              <div className="trash-list">
+                {trashItems.length === 0 ? (
+                  <div style={{ fontSize: 11, color: "var(--text-faint)", padding: "2px 4px" }}>
+                    Trash is empty
+                  </div>
+                ) : (
+                  trashItems.map((item) => (
+                    <div key={item.trash_id} className="trash-item">
+                      <span
+                        style={{
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                          color: "var(--text-dim)",
+                        }}
+                        title={item.original_id}
+                      >
+                        {item.original_id.split("/").pop()}
+                      </span>
+                      <button
+                        className="btn"
+                        style={{ padding: "1px 6px", fontSize: 11 }}
+                        onClick={() => handleRestore(item.trash_id)}
+                      >
+                        restore
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
+      {tab === "tags" && (
+        <div className="sidebar-body">
+          {tags.map((tc) => {
+            const depth = tc.tag.split("/").length - 1;
+            const active = filters.tag === tc.tag;
+            return (
+              <div
+                key={tc.tag}
+                className={`tag-row ${active ? "active" : ""}`}
+                style={{ paddingLeft: 12 + depth * 14 }}
+                onClick={() =>
+                  setFilters({ tag: active ? null : tc.tag })
+                }
+              >
+                <span>#{tc.tag}</span>
+                <span className="tag-count">{tc.count}</span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {tab === "search" && (
+        <>
+          <div className="search-box">
+            <input
+              className="input"
+              placeholder="Search or tag:#x folder:Y author:ai…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              autoFocus
+            />
+            <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+              {(["author:ai ", "author:human ", "folder:Concepts ", "tag:#project "] as const).map(
+                (chip) => (
+                  <button
+                    key={chip}
+                    className="btn"
+                    style={{ padding: "1px 5px", fontSize: 10 }}
+                    onClick={() =>
+                      setQuery((q) => (q.includes(chip.trim()) ? q : `${chip}${q}`))
+                    }
+                  >
+                    +{chip.trim()}
+                  </button>
+                )
+              )}
+            </div>
+            <div className="seg-group" style={{ width: "100%" }}>
+              {(["hybrid", "semantic", "keyword"] as const).map((m) => (
+                <button
+                  key={m}
+                  className={`seg-btn ${mode === m ? "active" : ""}`}
+                  style={{ flex: 1 }}
+                  onClick={() => setMode(m)}
+                >
+                  {m}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="sidebar-body">
+            {searching && (
+              <div style={{ padding: "8px 12px", color: "var(--text-faint)" }}>
+                Searching…
+              </div>
+            )}
+            {!searching &&
+              results.map((hit) => (
+                <div
+                  key={hit.id}
+                  className="search-hit"
+                  onClick={() => open(hit.id, true)}
+                >
+                  <div className="search-hit-head">
+                    <span className="search-hit-title">{hit.title}</span>
+                    <div
+                      className="score-bar-wrap"
+                      title={`Score: ${hit.score.toFixed(2)}`}
+                    >
+                      <div
+                        className="score-bar"
+                        style={{ width: `${Math.round(hit.score * 100)}%` }}
+                      />
+                    </div>
+                  </div>
+                  <div className="search-hit-snippet">{hit.snippet}</div>
+                </div>
+              ))}
+          </div>
+        </>
+      )}
+
+      {tab === "insights" && (
+        <div className="sidebar-body" style={{ padding: "8px 10px" }}>
+          <div
+            style={{
+              fontSize: 10.5,
+              color: "var(--text-faint)",
+              textTransform: "uppercase",
+              letterSpacing: "0.05em",
+              marginBottom: 6,
+            }}
+          >
+            Top PageRank Hubs
+          </div>
+          {(insights?.pagerank ?? []).map((pr) => (
+            <div
+              key={pr.id}
+              className="ref-card"
+              style={{ cursor: "pointer" }}
+              onClick={() => open(pr.id, true)}
+            >
+              <div className="ref-card-head">
+                <span className="ref-title">{pr.title}</span>
+                <span className="badge ai" style={{ fontSize: 10 }}>
+                  PR {Math.round(pr.score * 100)}%
+                </span>
+              </div>
+              <div className="ref-ctx">{pr.degree} direct connections</div>
+            </div>
+          ))}
+
+          <div
+            style={{
+              fontSize: 10.5,
+              color: "var(--text-faint)",
+              textTransform: "uppercase",
+              letterSpacing: "0.05em",
+              margin: "12px 0 6px",
+            }}
+          >
+            Cross-Cluster Bridge Notes
+          </div>
+          {(insights?.bridges ?? []).map((b) => (
+            <div
+              key={b.id}
+              className="ref-card"
+              style={{ cursor: "pointer" }}
+              onClick={() => open(b.id, true)}
+            >
+              <div className="ref-card-head">
+                <span className="ref-title">{b.title}</span>
+                <span className="badge tag" style={{ fontSize: 10 }}>
+                  {b.folders.length} folders
+                </span>
+              </div>
+              <div className="ref-ctx">Bridges: {b.folders.join(" ↔ ")}</div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {ctxMenu && (
+        <div
+          className="ctx-menu"
+          style={{ left: ctxMenu.x, top: ctxMenu.y }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div
+            className="ctx-item"
+            onClick={() => {
+              open(ctxMenu.id, true);
+              setCtxMenu(null);
+            }}
+          >
+            <span>Open Note</span>
+          </div>
+          <div
+            className="ctx-item"
+            onClick={() => {
+              focus(ctxMenu.id);
+              setCtxMenu(null);
+            }}
+          >
+            <span>Focus in Graph</span>
+          </div>
+          <div
+            className="ctx-item"
+            onClick={() => {
+              const target = ctxMenu;
+              setCtxMenu(null);
+              handleRenameNote(target.id, target.name);
+            }}
+          >
+            <span>Rename…</span>
+          </div>
+          <div
+            className="ctx-item"
+            onClick={() => {
+              navigator.clipboard?.writeText(`[[${ctxMenu.name}]]`);
+              setCtxMenu(null);
+            }}
+          >
+            <span>Copy [[Wikilink]]</span>
+          </div>
+          <div
+            className="ctx-item danger"
+            onClick={() => {
+              const target = ctxMenu;
+              setCtxMenu(null);
+              handleDeleteNote(target.id, target.name);
+            }}
+          >
+            <span>Move to Trash</span>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

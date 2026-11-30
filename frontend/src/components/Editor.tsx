@@ -1,0 +1,873 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import CodeMirror from "@uiw/react-codemirror";
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import { languages } from "@codemirror/language-data";
+import { autocompletion, CompletionContext } from "@codemirror/autocomplete";
+import {
+  Decoration,
+  DecorationSet,
+  EditorView,
+  MatchDecorator,
+  ViewPlugin,
+  ViewUpdate,
+} from "@codemirror/view";
+import { api, ApiError } from "../api";
+import { useStore } from "../store";
+import { onNoteEvent } from "../ws";
+import type { Note, NoteVersion } from "../types";
+import Preview from "./Preview";
+
+type EditorMode = "edit" | "split" | "preview";
+
+function relTime(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const diff = Math.max(0, Date.now() - new Date(iso).getTime());
+  const s = Math.floor(diff / 1000);
+  if (s < 60) return `${s}s ago`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ago`;
+  return `${Math.floor(h / 24)}d ago`;
+}
+
+function splitFrontmatter(raw: string): { head: string; body: string } {
+  const m = raw.match(/^(---\r?\n[\s\S]*?\r?\n---\r?\n?)/);
+  if (!m) return { head: "", body: raw };
+  return { head: m[1], body: raw.slice(m[1].length) };
+}
+
+// Compute compact line diff between oldText and newText
+function computeLineDiff(
+  oldText: string,
+  newText: string
+): { kind: "add" | "del" | "ctx"; text: string }[] {
+  const a = splitFrontmatter(oldText).body.split(/\r?\n/);
+  const b = splitFrontmatter(newText).body.split(/\r?\n/);
+  const out: { kind: "add" | "del" | "ctx"; text: string }[] = [];
+  const aSet = new Set(a);
+  const bSet = new Set(b);
+  let i = 0;
+  let j = 0;
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && a[i] === b[j]) {
+      if (a[i].trim()) out.push({ kind: "ctx", text: `  ${a[i]}` });
+      i++;
+      j++;
+    } else if (i < a.length && !bSet.has(a[i])) {
+      out.push({ kind: "del", text: `- ${a[i]}` });
+      i++;
+    } else if (j < b.length && !aSet.has(b[j])) {
+      out.push({ kind: "add", text: `+ ${b[j]}` });
+      j++;
+    } else {
+      if (i < a.length) {
+        out.push({ kind: "del", text: `- ${a[i]}` });
+        i++;
+      }
+      if (j < b.length) {
+        out.push({ kind: "add", text: `+ ${b[j]}` });
+        j++;
+      }
+    }
+  }
+  return out.slice(0, 120);
+}
+
+const wikilinkMatcher = new MatchDecorator({
+  regexp: /\[\[([^\[\]]+)\]\]/g,
+  decoration: (match) =>
+    Decoration.mark({
+      class: "cm-wikilink",
+      attributes: { "data-wikilink": match[1].split("|")[0].split("#")[0].trim() },
+    }),
+});
+
+const wikilinkPlugin = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet;
+    constructor(view: EditorView) {
+      this.decorations = wikilinkMatcher.createDeco(view);
+    }
+    update(update: ViewUpdate) {
+      this.decorations = wikilinkMatcher.updateDeco(update, this.decorations);
+    }
+  },
+  {
+    decorations: (v) => v.decorations,
+  }
+);
+
+export default function Editor({ noteId }: { noteId: string }) {
+  const workspaceView = useStore((s) => s.view);
+  const open = useStore((s) => s.open);
+  const setFilters = useStore((s) => s.setFilters);
+  const refreshMeta = useStore((s) => s.refreshMeta);
+  const notify = useStore((s) => s.notify);
+
+  const [note, setNote] = useState<Note | null>(null);
+  const [content, setContent] = useState("");
+  const [baseHash, setBaseHash] = useState<string>("");
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [conflictNote, setConflictNote] = useState<Note | null>(null);
+  const [showConflictDiff, setShowConflictDiff] = useState(false);
+
+  const [mode, setMode] = useState<EditorMode>(() =>
+    workspaceView === "split" ? "edit" : "split"
+  );
+  const [rawYaml, setRawYaml] = useState(false);
+  const [propsOpen, setPropsOpen] = useState(false);
+
+  // Version History drawer & diff inspection
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [versions, setVersions] = useState<NoteVersion[]>([]);
+  const [diffVersion, setDiffVersion] = useState<NoteVersion | null>(null);
+
+  // Inline rename state
+  const [renaming, setRenaming] = useState(false);
+  const [titleDraft, setTitleDraft] = useState("");
+
+  const inFlightRef = useRef(false);
+  const dirtyRef = useRef(false);
+  const baseHashRef = useRef("");
+  const saveTimerRef = useRef<number | undefined>(undefined);
+
+  dirtyRef.current = dirty;
+  baseHashRef.current = baseHash;
+
+  useEffect(() => {
+    if (workspaceView === "split" && mode === "split") {
+      setMode("edit");
+    } else if (workspaceView === "note" && mode === "edit") {
+      setMode("split");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workspaceView]);
+
+  useEffect(() => {
+    const handler = () => {
+      setMode((m) =>
+        workspaceView === "split"
+          ? m === "edit"
+            ? "preview"
+            : "edit"
+          : m === "edit"
+          ? "preview"
+          : m === "preview"
+          ? "split"
+          : "edit"
+      );
+    };
+    window.addEventListener("toggle-editor-mode", handler);
+    return () => window.removeEventListener("toggle-editor-mode", handler);
+  }, [workspaceView]);
+
+  const fetchHistory = useCallback(() => {
+    api
+      .history(noteId)
+      .then((v) => setVersions(v))
+      .catch(() => {});
+  }, [noteId]);
+
+  useEffect(() => {
+    let active = true;
+    clearTimeout(saveTimerRef.current);
+    setConflictNote(null);
+    setDirty(false);
+    setRenaming(false);
+    setDiffVersion(null);
+    api
+      .note(noteId, true)
+      .then((n) => {
+        if (!active) return;
+        setNote(n);
+        setContent(n.content);
+        setBaseHash(n.hash);
+        setTitleDraft(n.title);
+      })
+      .catch(() => {});
+    if (historyOpen) fetchHistory();
+    return () => {
+      active = false;
+    };
+  }, [noteId, historyOpen, fetchHistory]);
+
+  const performSave = useCallback(
+    async (fullRaw: string, hashToUse?: string) => {
+      inFlightRef.current = true;
+      setSaving(true);
+      try {
+        const saved = await api.saveContent(noteId, fullRaw, hashToUse);
+        setNote(saved);
+        setBaseHash(saved.hash);
+        setDirty(false);
+        setConflictNote(null);
+        if (historyOpen) fetchHistory();
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 409 && err.data?.current) {
+          setConflictNote(err.data.current as Note);
+        }
+      } finally {
+        inFlightRef.current = false;
+        setSaving(false);
+      }
+    },
+    [noteId, historyOpen, fetchHistory]
+  );
+
+  const { head: yamlHead, body: mdBody } = useMemo(
+    () => splitFrontmatter(content),
+    [content]
+  );
+
+  const editorValue = rawYaml ? content : mdBody;
+
+  const onChange = useCallback(
+    (val: string) => {
+      const nextFull = rawYaml ? val : yamlHead + val;
+      setContent(nextFull);
+      setDirty(true);
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = window.setTimeout(() => {
+        performSave(nextFull, baseHashRef.current);
+      }, 800);
+    },
+    [performSave, rawYaml, yamlHead]
+  );
+
+  // Interactive checkbox toggle from Preview
+  const handleToggleTodo = useCallback(
+    (checkboxIndex: number) => {
+      let seen = 0;
+      const updatedBody = mdBody.replace(/^(\s*[-*]\s+\[)([ xX])(\])/gm, (full, pre, mark, post) => {
+        if (seen++ === checkboxIndex) {
+          const nextMark = mark === " " ? "x" : " ";
+          return `${pre}${nextMark}${post}`;
+        }
+        return full;
+      });
+      const nextFull = yamlHead + updatedBody;
+      setContent(nextFull);
+      performSave(nextFull, baseHashRef.current);
+    },
+    [mdBody, yamlHead, performSave]
+  );
+
+  useEffect(() => {
+    const unsub = onNoteEvent((e) => {
+      if (e.type !== "note.updated" || e.payload?.id !== noteId) return;
+      if (inFlightRef.current) return;
+      const remoteHash = e.payload?.note?.hash;
+      if (!remoteHash || remoteHash === baseHashRef.current) return;
+
+      api
+        .note(noteId, false)
+        .then((fresh) => {
+          if (!dirtyRef.current) {
+            setNote(fresh);
+            setContent(fresh.content);
+            setBaseHash(fresh.hash);
+            if (historyOpen) fetchHistory();
+          } else {
+            setConflictNote(fresh);
+          }
+        })
+        .catch(() => {});
+    });
+    return () => {
+      unsub();
+    };
+  }, [noteId, historyOpen, fetchHistory]);
+
+  const handleRevert = async (v: NoteVersion) => {
+    if (!note) return;
+    try {
+      const restored = await api.revert(note.id, v.version_id);
+      setNote(restored);
+      setContent(restored.content);
+      setBaseHash(restored.hash);
+      setDirty(false);
+      setDiffVersion(null);
+      fetchHistory();
+      notify("Reverted note", `Restored snapshot ${v.hash.slice(0, 8)}`, "success");
+    } catch (e: any) {
+      notify("Revert failed", e?.message || "Error", "warn");
+    }
+  };
+
+  const commitRename = async () => {
+    if (!note) return;
+    setRenaming(false);
+    const cleanTitle = titleDraft.trim();
+    if (!cleanTitle || cleanTitle === note.title) return;
+    const newId = note.folder ? `${note.folder}/${cleanTitle}` : cleanTitle;
+    try {
+      const renamed = await api.rename(note.id, newId);
+      await refreshMeta();
+      notify("Renamed note", `[[${note.title}]] → [[${renamed.title}]]`, "success");
+      open(renamed.id, false);
+    } catch (e: any) {
+      notify("Rename failed", e?.message || "Error", "warn");
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!note) return;
+    if (!window.confirm(`Move "${note.title}" to trash?`)) return;
+    try {
+      await api.remove(note.id);
+      await refreshMeta();
+      notify("Moved to Trash", `[[${note.title}]] (restorable from sidebar)`, "info");
+      open(null, false);
+    } catch (e: any) {
+      notify("Delete failed", e?.message || "Error", "warn");
+    }
+  };
+
+  const handleAddTag = async () => {
+    if (!note) return;
+    const t = window.prompt("Add tag (e.g. architecture/graph):");
+    if (!t || !t.trim()) return;
+    try {
+      const updated = await api.addTags(note.id, [t.trim().replace(/^#/, "")]);
+      setNote(updated);
+      setContent(updated.content);
+      setBaseHash(updated.hash);
+      await refreshMeta();
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleRemoveTag = async (tag: string) => {
+    if (!note) return;
+    try {
+      const updated = await api.removeTags(note.id, [tag]);
+      setNote(updated);
+      setContent(updated.content);
+      setBaseHash(updated.hash);
+      await refreshMeta();
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleToggleFlag = async (flag: "protected" | "private") => {
+    if (!note) return;
+    const curVal = Boolean(note.frontmatter?.[flag] === true || note[flag]);
+    const nextVal = !curVal;
+    try {
+      const updated = await api.patchFrontmatter(note.id, { [flag]: nextVal });
+      setNote(updated);
+      setContent(updated.content);
+      setBaseHash(updated.hash);
+      await refreshMeta();
+      if (flag === "protected") {
+        notify(
+          nextVal ? "🔒 Note Locked" : "🔓 Note Unlocked",
+          nextVal
+            ? "AI agents cannot overwrite, rename, or delete this note"
+            : "AI agents can edit this note normally",
+          "info"
+        );
+      } else {
+        notify(
+          nextVal ? "👁‍🗨 Marked Private" : "👁 Marked Public to AI",
+          nextVal
+            ? "Hidden from all AI reads, MCP tools, and AI search results"
+            : "Visible to AI agents again",
+          "info"
+        );
+      }
+    } catch (e: any) {
+      notify("Could not update note protection", e?.message || "Error", "warn");
+    }
+  };
+
+  const wikilinkAutocomplete = useCallback((ctx: CompletionContext) => {
+    const before = ctx.matchBefore(/\[\[[^\[\]|#]*$/);
+    if (!before) return null;
+    const query = before.text.slice(2).toLowerCase();
+    const notes = useStore.getState().notes;
+    const options: { label: string; detail?: string; apply: string }[] = [];
+    for (const n of notes) {
+      if (!query || n.title.toLowerCase().includes(query)) {
+        options.push({
+          label: n.title,
+          detail: n.folder || "root",
+          apply: `${n.title}]]`,
+        });
+      }
+      for (const al of n.aliases ?? []) {
+        if (!query || al.toLowerCase().includes(query)) {
+          options.push({
+            label: al,
+            detail: `→ ${n.title}`,
+            apply: `${n.title}|${al}]]`,
+          });
+        }
+      }
+    }
+    return {
+      from: before.from + 2,
+      options: options.slice(0, 25),
+      filter: false,
+    };
+  }, []);
+
+  const tagAndSlashAutocomplete = useCallback((ctx: CompletionContext) => {
+    const tagMatch = ctx.matchBefore(/(?:^|\s)#([A-Za-z0-9_\-/]*)$/);
+    if (tagMatch) {
+      const hashIdx = tagMatch.text.lastIndexOf("#");
+      const query = tagMatch.text.slice(hashIdx + 1).toLowerCase();
+      const tags = useStore.getState().tags;
+      const options = tags
+        .filter((t) => !query || t.tag.toLowerCase().includes(query))
+        .map((t) => ({
+          label: `#${t.tag}`,
+          detail: `${t.count} notes`,
+          apply: `#${t.tag} `,
+        }));
+      if (options.length === 0) return null;
+      return {
+        from: tagMatch.from + hashIdx,
+        options: options.slice(0, 20),
+        filter: false,
+      };
+    }
+
+    const slashMatch = ctx.matchBefore(/^(?:\/([a-z]*))$/);
+    if (slashMatch) {
+      const q = (slashMatch.text.slice(1) || "").toLowerCase();
+      const today = new Date().toISOString().slice(0, 10);
+      const commands = [
+        { label: "/h2", detail: "Section heading", apply: "## " },
+        { label: "/todo", detail: "Task checkbox item", apply: "- [ ] " },
+        { label: "/callout", detail: "Note callout block", apply: "> [!NOTE]\n> " },
+        { label: "/embed", detail: "Transclude another note", apply: "![[" },
+        { label: "/code", detail: "Fenced code block", apply: "```ts\n\n```" },
+        {
+          label: "/table",
+          detail: "2-column markdown table",
+          apply: "| Concept | Notes |\n|---|---|\n|  |  |",
+        },
+        { label: "/date", detail: `Insert ${today}`, apply: `${today} ` },
+        { label: "/related", detail: "Related links section", apply: "## Related\n- [[" },
+      ].filter((c) => !q || c.label.slice(1).includes(q));
+      if (commands.length === 0) return null;
+      return {
+        from: slashMatch.from,
+        options: commands,
+        filter: false,
+      };
+    }
+    return null;
+  }, []);
+
+  const clickHandler = useMemo(
+    () =>
+      EditorView.domEventHandlers({
+        mousedown: (event) => {
+          if (!(event.ctrlKey || event.metaKey)) return false;
+          const target = event.target as HTMLElement | null;
+          const el = target?.closest("[data-wikilink]") as HTMLElement | null;
+          const linkTarget = el?.getAttribute("data-wikilink");
+          if (linkTarget) {
+            event.preventDefault();
+            api
+              .resolve(linkTarget)
+              .then((res) => {
+                if (res.id) {
+                  open(res.id, true);
+                } else {
+                  api.create(linkTarget).then((created) => open(created.id, true));
+                }
+              })
+              .catch(() => {});
+            return true;
+          }
+          return false;
+        },
+      }),
+    [open]
+  );
+
+  const extensions = useMemo(
+    () => [
+      markdown({ base: markdownLanguage, codeLanguages: languages }),
+      EditorView.lineWrapping,
+      wikilinkPlugin,
+      clickHandler,
+      autocompletion({ override: [wikilinkAutocomplete, tagAndSlashAutocomplete] }),
+    ],
+    [clickHandler, wikilinkAutocomplete, tagAndSlashAutocomplete]
+  );
+
+  if (!note) {
+    return (
+      <div style={{ padding: 20, color: "var(--text-dim)" }}>
+        Loading note…
+      </div>
+    );
+  }
+
+  const aiLinks = Array.isArray(note.frontmatter?.ai_links)
+    ? (note.frontmatter.ai_links as string[])
+    : [];
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
+      <div className="editor-header">
+        <div className="editor-title-group">
+          {renaming ? (
+            <input
+              className="editor-title-input"
+              value={titleDraft}
+              onChange={(e) => setTitleDraft(e.target.value)}
+              onBlur={commitRename}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") commitRename();
+                if (e.key === "Escape") {
+                  setTitleDraft(note.title);
+                  setRenaming(false);
+                }
+              }}
+              autoFocus
+            />
+          ) : (
+            <span
+              className="editor-title"
+              onClick={() => {
+                setTitleDraft(note.title);
+                setRenaming(true);
+              }}
+              title="Click to rename note (rewrites [[wikilinks]] across vault)"
+            >
+              {note.title}
+            </span>
+          )}
+
+          <span className={`badge ${note.author}`} title="Original Author">
+            {note.author}
+          </span>
+          {note.last_editor === "ai" && (
+            <span className="badge ai" title="Last AI Editor">
+              ai:{note.agent || "agent"}
+            </span>
+          )}
+          {note.tags.map((t) => (
+            <span
+              key={t}
+              className="badge tag"
+              onClick={() => setFilters({ tag: t })}
+              title="Click to filter graph · Right-click to remove tag"
+              onContextMenu={(e) => {
+                e.preventDefault();
+                handleRemoveTag(t);
+              }}
+            >
+              #{t}
+            </span>
+          ))}
+          <button
+            className="btn"
+            style={{ padding: "1px 6px", fontSize: 11 }}
+            onClick={handleAddTag}
+            title="Add tag"
+          >
+            + #
+          </button>
+          <span style={{ fontSize: 11, color: "var(--text-faint)" }}>
+            {saving ? "saving…" : dirty ? "unsaved" : `${relTime(note.updated)}`}
+          </span>
+        </div>
+
+        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <button
+            className={`btn ${note.protected ? "cyan active" : ""}`}
+            style={{ padding: "3px 7px", fontSize: 11.5 }}
+            onClick={() => handleToggleFlag("protected")}
+            title="Lock note against AI overwrites, renames & deletes (protected: true)"
+          >
+            {note.protected ? "🔒 Locked" : "🔓"}
+          </button>
+          <button
+            className={`btn ${note.private ? "active" : ""}`}
+            style={{ padding: "3px 7px", fontSize: 11.5 }}
+            onClick={() => handleToggleFlag("private")}
+            title="Hide note completely from AI agents & MCP tools (private: true)"
+          >
+            {note.private ? "👁‍🗨 Private" : "👁"}
+          </button>
+          <button
+            className={`btn ${historyOpen ? "active" : ""}`}
+            style={{ padding: "3px 8px", fontSize: 11.5 }}
+            onClick={() => {
+              const next = !historyOpen;
+              setHistoryOpen(next);
+              if (next) fetchHistory();
+            }}
+            title="Inspect Version History & Diffs"
+          >
+            ↺ History
+          </button>
+          <button
+            className={`btn ${propsOpen ? "active" : ""}`}
+            style={{ padding: "3px 8px", fontSize: 11.5 }}
+            onClick={() => setPropsOpen((v) => !v)}
+            title="Toggle Properties & Frontmatter Drawer"
+          >
+            ⚙ Props
+          </button>
+          <div className="seg-group">
+            {(["edit", "split", "preview"] as const).map((m) => (
+              <button
+                key={m}
+                className={`seg-btn ${mode === m ? "active" : ""}`}
+                onClick={() => setMode(m)}
+              >
+                {m}
+              </button>
+            ))}
+          </div>
+          <button
+            className="btn"
+            style={{ padding: "3px 7px", color: "var(--danger)" }}
+            onClick={handleDelete}
+            title="Move note to trash"
+          >
+            🗑
+          </button>
+        </div>
+      </div>
+
+      {/* Per-Note Version History & Diff Undo Drawer */}
+      {historyOpen && (
+        <div className="history-drawer">
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              marginBottom: 6,
+              color: "var(--text-dim)",
+            }}
+          >
+            <strong>Version Snapshots ({versions.length})</strong>
+            <span style={{ fontSize: 11, color: "var(--text-faint)" }}>
+              Recorded automatically before every AI or human edit
+            </span>
+          </div>
+          {versions.length === 0 ? (
+            <div style={{ color: "var(--text-faint)", fontSize: 11.5 }}>
+              No previous edits recorded for this note yet.
+            </div>
+          ) : (
+            versions.slice(0, 10).map((v) => (
+              <div key={v.version_id} className="history-row">
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <span style={{ fontFamily: "var(--font-mono)", color: "var(--cyan)" }}>
+                    {v.hash.slice(0, 8)}
+                  </span>
+                  <span className={`badge ${v.actor?.kind || "human"}`}>
+                    {v.actor ? `${v.actor.kind}:${v.actor.name}` : "snapshot"}
+                  </span>
+                  <span style={{ color: "var(--text-dim)" }}>{v.word_count}w</span>
+                  <span style={{ color: "var(--text-faint)", fontSize: 11 }}>
+                    {relTime(v.ts)}
+                  </span>
+                </div>
+                <div style={{ display: "flex", gap: 5 }}>
+                  <button
+                    className={`btn ${diffVersion?.version_id === v.version_id ? "active" : ""}`}
+                    style={{ padding: "1px 7px", fontSize: 11 }}
+                    onClick={() =>
+                      setDiffVersion((cur) =>
+                        cur?.version_id === v.version_id ? null : v
+                      )
+                    }
+                  >
+                    diff
+                  </button>
+                  <button
+                    className="btn"
+                    style={{ padding: "1px 7px", fontSize: 11 }}
+                    onClick={() => handleRevert(v)}
+                  >
+                    revert
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+          {diffVersion && (
+            <div className="diff-box">
+              <div
+                style={{
+                  color: "var(--text-dim)",
+                  marginBottom: 4,
+                  borderBottom: "1px solid var(--border)",
+                  paddingBottom: 3,
+                }}
+              >
+                Diff: snapshot <code>{diffVersion.hash.slice(0, 8)}</code> → current
+              </div>
+              {computeLineDiff(diffVersion.content, content).map((ln, idx) => (
+                <span
+                  key={idx}
+                  className={
+                    ln.kind === "add"
+                      ? "diff-line-add"
+                      : ln.kind === "del"
+                      ? "diff-line-del"
+                      : "diff-line-ctx"
+                  }
+                >
+                  {ln.text}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {propsOpen && (
+        <div className="props-drawer">
+          <div className="props-grid">
+            <span className="props-key">id / path</span>
+            <span className="props-val" style={{ fontFamily: "var(--font-mono)" }}>
+              {note.id}.md ({note.word_count} words · hash {note.hash.slice(0, 8)})
+            </span>
+
+            <span className="props-key">aliases</span>
+            <span className="props-val">
+              {note.aliases.length > 0 ? (
+                note.aliases.map((a) => (
+                  <span key={a} className="badge">
+                    {a}
+                  </span>
+                ))
+              ) : (
+                <span style={{ color: "var(--text-faint)" }}>none</span>
+              )}
+            </span>
+
+            <span className="props-key">ai_links</span>
+            <span className="props-val">
+              {aiLinks.length > 0 ? (
+                aiLinks.map((l) => (
+                  <span key={l} className="badge ai">
+                    [[{l}]]
+                  </span>
+                ))
+              ) : (
+                <span style={{ color: "var(--text-faint)" }}>none</span>
+              )}
+            </span>
+
+            <span className="props-key">editor mode</span>
+            <span className="props-val">
+              <button
+                className={`btn ${rawYaml ? "active" : ""}`}
+                style={{ padding: "2px 8px", fontSize: 11 }}
+                onClick={() => setRawYaml((v) => !v)}
+              >
+                {rawYaml ? "Showing Raw YAML + Body" : "Hiding Raw YAML in Editor"}
+              </button>
+            </span>
+          </div>
+        </div>
+      )}
+
+      {conflictNote && (
+        <div style={{ display: "flex", flexDirection: "column" }}>
+          <div className="conflict-banner">
+            <span>
+              Remote change detected (modified by{" "}
+              {conflictNote.last_editor === "ai"
+                ? conflictNote.agent || "AI"
+                : "external editor"}
+              ).
+            </span>
+            <div style={{ display: "flex", gap: 8 }}>
+              <button
+                className="btn"
+                onClick={() => setShowConflictDiff((v) => !v)}
+              >
+                {showConflictDiff ? "Hide Diff" : "View Diff"}
+              </button>
+              <button
+                className="btn"
+                onClick={() => {
+                  setNote(conflictNote);
+                  setContent(conflictNote.content);
+                  setBaseHash(conflictNote.hash);
+                  setDirty(false);
+                  setConflictNote(null);
+                  setShowConflictDiff(false);
+                }}
+              >
+                Load theirs
+              </button>
+              <button
+                className="btn active"
+                onClick={() => {
+                  setShowConflictDiff(false);
+                  performSave(content, undefined);
+                }}
+              >
+                Keep mine
+              </button>
+            </div>
+          </div>
+          {showConflictDiff && (
+            <div className="diff-box" style={{ margin: "0 14px 8px" }}>
+              <div style={{ color: "var(--text-dim)", marginBottom: 4 }}>
+                Diff: Your unsaved text (−) vs Remote version (+)
+              </div>
+              {computeLineDiff(content, conflictNote.content).map((ln, idx) => (
+                <span
+                  key={idx}
+                  className={
+                    ln.kind === "add"
+                      ? "diff-line-add"
+                      : ln.kind === "del"
+                      ? "diff-line-del"
+                      : "diff-line-ctx"
+                  }
+                >
+                  {ln.text}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="editor-body">
+        {(mode === "edit" || mode === "split") && (
+          <div className="cm-pane">
+            <CodeMirror
+              value={editorValue}
+              height="100%"
+              theme="dark"
+              extensions={extensions}
+              onChange={onChange}
+              basicSetup={{
+                lineNumbers: true,
+                foldGutter: false,
+                highlightActiveLine: true,
+              }}
+            />
+          </div>
+        )}
+        {(mode === "split" || mode === "preview") && (
+          <div className="preview-pane">
+            <Preview rawContent={content} onToggleTodo={handleToggleTodo} />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
