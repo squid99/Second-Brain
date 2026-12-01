@@ -208,8 +208,32 @@ fn spawn_python_backend(root: &PathBuf, port: u16) -> Option<Child> {
     Some(child)
 }
 
+fn kill_child_tree(child: &mut Child) {
+    #[cfg(target_os = "windows")]
+    {
+        let pid = child.id().to_string();
+        let mut tk = Command::new("taskkill");
+        tk.args(["/F", "/T", "/PID", &pid])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(0x08000000); // CREATE_NO_WINDOW
+        let _ = tk.status();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+fn shutdown_backend(state: &BackendProcess) {
+    if let Ok(mut guard) = state.0.lock() {
+        if let Some(mut child) = guard.take() {
+            kill_child_tree(&mut child);
+        }
+    }
+}
+
 fn main() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .setup(|app| {
             let root = find_brain_root();
             let port = brain_port();
@@ -222,16 +246,26 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::Destroyed = event {
+            if matches!(
+                event,
+                tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed
+            ) {
                 if let Some(state) = window.try_state::<BackendProcess>() {
-                    if let Ok(mut guard) = state.0.lock() {
-                        if let Some(mut child) = guard.take() {
-                            let _ = child.kill();
-                        }
-                    }
+                    shutdown_backend(&state);
                 }
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Second Brain Tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building Second Brain Tauri application");
+
+    app.run(|app_handle, event| {
+        if matches!(
+            event,
+            tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
+        ) {
+            if let Some(state) = app_handle.try_state::<BackendProcess>() {
+                shutdown_backend(&state);
+            }
+        }
+    });
 }
