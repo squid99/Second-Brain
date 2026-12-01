@@ -177,8 +177,10 @@ export function connect() {
   let retry = 0;
   let ping: number | undefined;
   const open = () => {
-    const proto = location.protocol === "https:" ? "wss" : "ws";
-    const ws = new WebSocket(`${proto}://${location.host}/ws${lastSeq !== null ? `?since=${lastSeq}` : ""}`);
+    const isTauri = location.hostname === "tauri.localhost" || location.protocol === "tauri:";
+    const proto = !isTauri && location.protocol === "https:" ? "wss" : "ws";
+    const host = isTauri ? "127.0.0.1:8765" : location.host;
+    const ws = new WebSocket(`${proto}://${host}/ws${lastSeq !== null ? `?since=${lastSeq}` : ""}`);
     useStore.getState().set({ conn: "connecting" });
     ws.onopen = () => {
       retry = 0;

@@ -7,9 +7,14 @@ export class ApiError extends Error {
 }
 
 const enc = (id: string) => id.split("/").map(encodeURIComponent).join("/");
+const API_BASE =
+  typeof location !== "undefined" &&
+  (location.hostname === "tauri.localhost" || location.protocol === "tauri:")
+    ? "http://127.0.0.1:8765/api"
+    : "/api";
 
 async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const r = await fetch(`/api${path}`, {
+  const r = await fetch(`${API_BASE}${path}`, {
     method,
     headers: body !== undefined ? { "Content-Type": "application/json", "X-Actor": "human:you" } : { "X-Actor": "human:you" },
     body: body !== undefined ? JSON.stringify(body) : undefined,
