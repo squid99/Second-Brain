@@ -177,12 +177,15 @@ export default function App() {
     }
   };
 
-  const embedName = index?.embedder ? index.embedder.replace("fastembed:", "") : "embedder";
+  const rawEmbedName = index?.embedder ? index.embedder.replace("fastembed:", "") : "embedder";
+  const shortEmbed = rawEmbedName.includes("bge-small")
+    ? "bge-small"
+    : rawEmbedName.split("/").pop() || rawEmbedName;
   const indexLabel = !index
     ? "indexing…"
     : index.state === "indexing"
-    ? `${embedName} (${index.done ?? 0}/${index.total ?? 0})`
-    : `${embedName} · ready`;
+    ? `${shortEmbed} (${index.done ?? 0}/${index.total ?? 0})`
+    : `${shortEmbed} · ready`;
 
   return (
     <div className="app-shell">
@@ -203,7 +206,7 @@ export default function App() {
             <span className={`conn-dot ${conn}`} />
             <span>{conn}</span>
           </div>
-          <div className="index-badge" title="Semantic Index Status">
+          <div className="index-badge" title={`Semantic Index: ${rawEmbedName}`}>
             {indexLabel}
           </div>
         </div>
@@ -265,8 +268,8 @@ export default function App() {
             {aiPolicy === "full"
               ? "🛡 AI: Full"
               : aiPolicy === "append_only"
-              ? "🛡 AI: Append-Only"
-              : "🔒 AI: Read-Only"}
+              ? "🛡 Append"
+              : "🔒 Read-Only"}
           </button>
         </div>
 
@@ -289,8 +292,7 @@ export default function App() {
               </button>
             ))}
           </div>
-          <button className="btn" onClick={() => set({ switcher: true })}>
-            <span>Quick Switch</span>
+          <button className="btn" onClick={() => set({ switcher: true })} title="Quick Switcher & Semantic Search (Ctrl+K)">
             <span className="kbd">Ctrl+K</span>
           </button>
           {!isTauri && (
@@ -318,7 +320,7 @@ export default function App() {
             onClick={() => set({ helpOpen: !helpOpen })}
             title="Open User Manual & Shortcuts (?)"
           >
-            ? Manual
+            ?
           </button>
           <button
             className={`btn ${rightOpen ? "active" : ""}`}

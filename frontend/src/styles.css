@@ -75,19 +75,30 @@ button, input {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 12px;
+  padding: 0 10px;
   background: rgba(12, 14, 23, 0.88);
   backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--border);
-  gap: 10px;
+  gap: 6px;
   user-select: none;
   z-index: 20;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.topbar::-webkit-scrollbar {
+  display: none;
 }
 
 .topbar-left, .topbar-center, .topbar-right {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.topbar .btn, .topbar .seg-btn {
+  padding: 3px 7px;
+  font-size: 11.5px;
 }
 
 .brand {
