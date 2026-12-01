@@ -37,12 +37,16 @@ export default function App() {
   const [dragTarget, setDragTarget] = useState<DragTarget>(null);
   const centerRef = useRef<HTMLElement | null>(null);
 
-  // Quick Capture modal, Gardener runner, User Manual tab & AI Sandbox Policy
+  // Quick Capture modal, Gardener runner, User Manual tab, AI Sandbox Policy & Web-only Desktop Download
   const [captureOpen, setCaptureOpen] = useState(false);
   const [captureText, setCaptureText] = useState("");
   const [gardenerBusy, setGardenerBusy] = useState(false);
   const [manualTab, setManualTab] = useState<ManualTab>("linking");
   const [aiPolicy, setAiPolicy] = useState<AIPolicy>("full");
+  const isTauri =
+    typeof location !== "undefined" &&
+    (location.hostname === "tauri.localhost" || location.protocol === "tauri:");
+  const [desktopExeReady, setDesktopExeReady] = useState(false);
 
   useEffect(() => {
     api
@@ -51,7 +55,15 @@ export default function App() {
         if (res?.ai_policy) setAiPolicy(res.ai_policy);
       })
       .catch(() => {});
-  }, []);
+    if (!isTauri) {
+      fetch("/api/desktop/status")
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (d?.available) setDesktopExeReady(true);
+        })
+        .catch(() => {});
+    }
+  }, [isTauri]);
 
   const cycleAiPolicy = async () => {
     const order: AIPolicy[] = ["full", "append_only", "read_only"];
@@ -281,6 +293,26 @@ export default function App() {
             <span>Quick Switch</span>
             <span className="kbd">Ctrl+K</span>
           </button>
+          {!isTauri && (
+            <button
+              className="btn teal active"
+              onClick={() => {
+                if (desktopExeReady) {
+                  notify("⬇ Downloading Desktop App", "Second-Brain-Desktop.exe (Tauri v2)", "success");
+                  window.location.href = "/api/desktop/download";
+                } else {
+                  window.open("https://github.com/squid99/Second-Brain", "_blank", "noopener");
+                }
+              }}
+              title={
+                desktopExeReady
+                  ? "Download the native Windows Tauri desktop app (.exe)"
+                  : "Get the Second Brain desktop app on GitHub"
+              }
+            >
+              ⬇ App
+            </button>
+          )}
           <button
             className={`btn ${helpOpen ? "active" : ""}`}
             onClick={() => set({ helpOpen: !helpOpen })}

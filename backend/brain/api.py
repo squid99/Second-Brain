@@ -194,6 +194,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def llm_providers():
         return providers_info(s.llm)
 
+    @app.get("/api/desktop/status")
+    def desktop_status():
+        exe = s.root / "src-tauri" / "target" / "release" / "second-brain-desktop.exe"
+        exists = exe.is_file()
+        return {
+            "available": exists,
+            "filename": "Second-Brain-Desktop.exe",
+            "size_bytes": exe.stat().st_size if exists else 0,
+        }
+
+    @app.get("/api/desktop/download")
+    def desktop_download():
+        exe = s.root / "src-tauri" / "target" / "release" / "second-brain-desktop.exe"
+        if not exe.is_file():
+            return JSONResponse({"detail": "Desktop executable not built yet. Run cargo build --release in src-tauri/."}, 404)
+        return FileResponse(
+            exe,
+            media_type="application/octet-stream",
+            filename="Second-Brain-Desktop.exe",
+        )
+
     @app.get("/api/security")
     def get_security():
         with svc.lock:
