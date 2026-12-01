@@ -357,23 +357,25 @@ export default function App() {
               }
             >
               <GraphView />
-              <div className="graph-legend">
-                <span className="legend-item">
-                  <span className="note-dot ai" /> AI
-                </span>
-                <span className="legend-item">
-                  <span className="note-dot human" /> Human
-                </span>
-                <span className="legend-item" style={{ color: "#22d3ee" }}>
-                  ○ Read
-                </span>
-                <span className="legend-item" style={{ color: "#fbbf24" }}>
-                  ● Write
-                </span>
-                <span className="legend-item" style={{ color: "#a78bfa" }}>
-                  ⎯ Link
-                </span>
-              </div>
+              {view === "graph" && (
+                <div className="graph-legend">
+                  <span className="legend-item">
+                    <span className="note-dot ai" /> AI
+                  </span>
+                  <span className="legend-item">
+                    <span className="note-dot human" /> Human
+                  </span>
+                  <span className="legend-item" style={{ color: "#22d3ee" }}>
+                    ○ Read
+                  </span>
+                  <span className="legend-item" style={{ color: "#fbbf24" }}>
+                    ● Write
+                  </span>
+                  <span className="legend-item" style={{ color: "#a78bfa" }}>
+                    ⎯ Link
+                  </span>
+                </div>
+              )}
             </div>
           )}
 

@@ -212,6 +212,7 @@ export default function GraphView() {
   const [timePct, setTimePct] = useState(100);
   const layoutTimerRef = useRef<number | undefined>(undefined);
 
+  const conn = useStore((s) => s.conn);
   const graph = useStore((s) => s.graph);
   const graphVersion = useStore((s) => s.graphVersion);
   const notes = useStore((s) => s.notes);
@@ -224,6 +225,8 @@ export default function GraphView() {
   const focusTick = useStore((s) => s.focusTick);
   const notify = useStore((s) => s.notify);
   const refreshMeta = useStore((s) => s.refreshMeta);
+  const openDialog = useStore((s) => s.openDialog);
+  const [seedingStarter, setSeedingStarter] = useState(false);
 
   // Persist current node positions + pinned states to vault/.brain/layout.json
   const persistLayoutSoon = useCallback(() => {
@@ -437,6 +440,63 @@ export default function GraphView() {
   const handleFitView = useCallback(() => {
     fgRef.current?.zoomToFit(600, isCompact ? 68 : 98);
   }, [isCompact]);
+
+  const handleExportPng = useCallback(() => {
+    const srcCanvas = containerRef.current?.querySelector("canvas") as HTMLCanvasElement | null;
+    if (!srcCanvas || srcCanvas.width === 0 || srcCanvas.height === 0) {
+      notify("Export failed", "Graph canvas is not ready yet", "warn");
+      return;
+    }
+    try {
+      const out = document.createElement("canvas");
+      out.width = srcCanvas.width;
+      out.height = srcCanvas.height;
+      const ctx = out.getContext("2d");
+      if (!ctx) return;
+      ctx.fillStyle = "#07080d";
+      ctx.fillRect(0, 0, out.width, out.height);
+      ctx.drawImage(srcCanvas, 0, 0);
+      const url = out.toDataURL("image/png");
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `second-brain-graph-${new Date().toISOString().slice(0, 10)}.png`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      notify("📷 Exported Graph PNG", "Saved high-resolution snapshot", "success");
+    } catch (e: any) {
+      notify("Export failed", e?.message || "Could not capture canvas", "warn");
+    }
+  }, [notify]);
+
+  const handleSeedStarterGraph = useCallback(async () => {
+    if (seedingStarter) return;
+    setSeedingStarter(true);
+    try {
+      const welcome = await api.create(
+        "Welcome to Second Brain",
+        "",
+        "Welcome to your local-first **Human + AI Neural Knowledge Graph**.\n\n> [!TIP] Quick Start\n> Press `Ctrl+K` to jump anywhere, `Shift+Click` dots to bind them visually, or type `/` in the editor for slash commands (`/mermaid`, `/math`, `/callout`).\n\n## Core Pillars\n- [[Knowledge Graph Architecture]]\n- [[AI Agents & MCP]]\n\n```mermaid\nflowchart LR\n  H[Human Notes] --> G((Second Brain))\n  A[AI Agents via MCP] --> G\n  G --> I[Living Synthesis]\n```\n\n#welcome #guide\n"
+      );
+      await api.create(
+        "Knowledge Graph Architecture",
+        "",
+        "Every note is a plain Markdown file with YAML frontmatter and `[[wikilinks]]`.\n\nSemantic similarity connects related ideas automatically via local vector embeddings:\n\n$$\n\\text{sim}(u, v) = \\frac{u \\cdot v}{\\|u\\| \\|v\\|}\n$$\n\nSee also: [[Welcome to Second Brain]] and [[AI Agents & MCP]].\n\n#architecture #graph\n"
+      );
+      await api.create(
+        "AI Agents & MCP",
+        "",
+        "Connect Claude, Cursor, or any MCP-compatible agent to read, search, and synthesize your vault in real time.\n\n- Use the **🛡 AI Shield** in the top bar to switch between `FULL`, `APPEND ONLY`, and `READ ONLY`.\n- Lock sensitive notes with `🔒` or hide them completely with `👁‍🗨`.\n\nRelated: [[Welcome to Second Brain]] · [[Knowledge Graph Architecture]].\n\n#ai #mcp\n"
+      );
+      await refreshMeta();
+      notify("✦ Starter Graph Loaded", "Created 3 interconnected notes", "success");
+      open(welcome.id, true);
+    } catch (e: any) {
+      notify("Could not load starter notes", e?.message || "Error", "warn");
+    } finally {
+      setSeedingStarter(false);
+    }
+  }, [seedingStarter, refreshMeta, notify, open]);
 
   const syncPinnedCount = useCallback(() => {
     const c = graph.nodes.filter((n) => n.fx !== undefined).length;
@@ -1227,8 +1287,54 @@ export default function GraphView() {
           >
             {isCompact ? "⛶" : "⛶ Fit"}
           </button>
+          <button
+            className="btn"
+            onClick={handleExportPng}
+            title="Export high-resolution graph snapshot (.png)"
+          >
+            📷
+          </button>
         </div>
       </div>
+
+      {/* Empty-Vault Welcome State */}
+      {conn === "live" && graph.nodes.length === 0 && (
+        <div className="empty-vault-card">
+          <div style={{ fontSize: 28, marginBottom: 8 }}>✦</div>
+          <div className="empty-vault-title">Your Second Brain is Ready</div>
+          <div className="empty-vault-sub">
+            Start with a blank note or load a 3-note interactive starter graph with Mermaid diagrams &amp; KaTeX math.
+          </div>
+          <div className="empty-vault-actions">
+            <button
+              className="btn cyan active"
+              onClick={() =>
+                openDialog({
+                  mode: "prompt",
+                  title: "Create First Note",
+                  placeholder: "e.g. Project Roadmap",
+                  confirmLabel: "Create Note",
+                  onConfirm: async (title) => {
+                    if (!title || !title.trim()) return;
+                    const created = await api.create(title.trim());
+                    await refreshMeta();
+                    open(created.id, true);
+                  },
+                })
+              }
+            >
+              + Create First Note
+            </button>
+            <button
+              className="btn active"
+              disabled={seedingStarter}
+              onClick={handleSeedStarterGraph}
+            >
+              {seedingStarter ? "Loading…" : "✦ Load Starter Graph"}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Floating Node Hover Inspector Card (top-left below HUD) */}
       {hoveredInspector && (

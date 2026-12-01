@@ -313,6 +313,21 @@ export default function Editor({ noteId }: { noteId: string }) {
     }
   };
 
+  const handleExportNote = () => {
+    if (!note) return;
+    const blob = new Blob([content], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const safeName = (note.title || "note").replace(/[\\/:*?"<>|]+/g, "_");
+    a.href = url;
+    a.download = `${safeName}.md`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    notify("⬇ Exported Markdown", `${safeName}.md`, "success");
+  };
+
   const handleDelete = () => {
     if (!note) return;
     openDialog({
@@ -464,6 +479,16 @@ export default function Editor({ noteId }: { noteId: string }) {
         { label: "/embed", detail: "Transclude another note", apply: "![[" },
         { label: "/code", detail: "Fenced code block", apply: "```ts\n\n```" },
         {
+          label: "/mermaid",
+          detail: "Mermaid flowchart diagram",
+          apply: "```mermaid\nflowchart LR\n  A[Idea] --> B[Knowledge Graph]\n  B --> C[AI Insight]\n```",
+        },
+        {
+          label: "/math",
+          detail: "LaTeX / KaTeX math block",
+          apply: "$$\nE = mc^2\n$$",
+        },
+        {
           label: "/table",
           detail: "2-column markdown table",
           apply: "| Concept | Notes |\n|---|---|\n|  |  |",
@@ -607,6 +632,14 @@ export default function Editor({ noteId }: { noteId: string }) {
               title="Version History & Diffs"
             >
               ↺
+            </button>
+            <button
+              className="btn"
+              style={{ padding: "2px 7px", fontSize: 11 }}
+              onClick={handleExportNote}
+              title="Export note as Markdown (.md)"
+            >
+              ⬇
             </button>
             <button
               className={`btn ${propsOpen ? "active" : ""}`}

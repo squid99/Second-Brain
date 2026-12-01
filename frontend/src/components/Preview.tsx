@@ -1,10 +1,92 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useId, useMemo, useState } from "react";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
+import rehypeKatex from "rehype-katex";
 import rehypeHighlight from "rehype-highlight";
+import mermaid from "mermaid";
 import "highlight.js/styles/github-dark.css";
+import "katex/dist/katex.min.css";
 import { api } from "../api";
 import { useStore } from "../store";
+
+let mermaidInitialized = false;
+function ensureMermaid() {
+  if (mermaidInitialized) return;
+  mermaidInitialized = true;
+  mermaid.initialize({
+    startOnLoad: false,
+    suppressErrorRendering: true,
+    theme: "dark",
+    securityLevel: "loose",
+    fontFamily: "Inter, system-ui, sans-serif",
+    themeVariables: {
+      darkMode: true,
+      background: "#0c0e17",
+      primaryColor: "#161a2b",
+      primaryTextColor: "#e2e8f0",
+      primaryBorderColor: "#a78bfa",
+      lineColor: "#22d3ee",
+      secondaryColor: "#101320",
+      tertiaryColor: "#1e2235",
+      edgeLabelBackground: "#0c0e17",
+      nodeTextColor: "#f8fafc",
+    },
+  });
+}
+
+function MermaidBlock({ code }: { code: string }) {
+  const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
+  const [svg, setSvg] = useState<string>("");
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const trimmed = code.trim();
+    if (!trimmed) {
+      setSvg("");
+      setErr(null);
+      return;
+    }
+    ensureMermaid();
+    const renderId = `mmd_${uid}_${Date.now()}`;
+    mermaid
+      .render(renderId, trimmed)
+      .then((res) => {
+        if (!active) return;
+        setSvg(res.svg);
+        setErr(null);
+      })
+      .catch((e: any) => {
+        if (!active) return;
+        setErr(e?.message || "Invalid Mermaid syntax");
+      });
+    return () => {
+      active = false;
+    };
+  }, [code, uid]);
+
+  if (err && !svg) {
+    return (
+      <div className="mermaid-box error">
+        <div className="mermaid-header">Mermaid Diagram · syntax incomplete</div>
+        <pre style={{ margin: 0, fontSize: 12, color: "var(--text-dim)" }}>{code}</pre>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mermaid-box">
+      <div className="mermaid-header">
+        <span>◇ Mermaid Diagram</span>
+      </div>
+      <div
+        className="mermaid-svg"
+        dangerouslySetInnerHTML={{ __html: svg }}
+      />
+    </div>
+  );
+}
 
 function stripFrontmatter(raw: string): string {
   if (raw.startsWith("---\n") || raw.startsWith("---\r\n")) {
@@ -209,11 +291,19 @@ export default function Preview({
   return (
     <div className="markdown-body">
       <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        rehypePlugins={[rehypeHighlight]}
+        remarkPlugins={[remarkGfm, remarkMath]}
+        rehypePlugins={[rehypeKatex, rehypeHighlight]}
         urlTransform={urlTransform}
         components={{
-          pre: ({ children }) => <CodeBlockWithCopy>{children}</CodeBlockWithCopy>,
+          pre: ({ children }) => {
+            const child = React.isValidElement(children) ? children : null;
+            const cls = String((child?.props as any)?.className || "");
+            if (cls.includes("language-mermaid")) {
+              const code = extractText(child).replace(/\n$/, "");
+              return <MermaidBlock code={code} />;
+            }
+            return <CodeBlockWithCopy>{children}</CodeBlockWithCopy>;
+          },
           input: (props) => {
             if (props.type === "checkbox") {
               const idx = checkboxCursor++;
