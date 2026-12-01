@@ -12,6 +12,7 @@
   "app": {
     "windows": [
       {
+        "label": "main",
         "title": "Second Brain — Neural Knowledge Graph",
         "width": 1480,
         "height": 920,
@@ -19,6 +20,7 @@
         "minHeight": 620,
         "resizable": true,
         "fullscreen": false,
+        "visible": false,
         "backgroundColor": "#07080d"
       }
     ],

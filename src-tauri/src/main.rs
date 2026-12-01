@@ -1,10 +1,12 @@
 // Prevents additional console window on Windows in release, DO NOT REMOVE!!
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::net::TcpStream;
+use std::fs::{create_dir_all, OpenOptions};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::Manager;
 
@@ -12,6 +14,13 @@ use tauri::Manager;
 use std::os::windows::process::CommandExt;
 
 struct BackendProcess(Mutex<Option<Child>>);
+
+fn brain_port() -> u16 {
+    std::env::var("BRAIN_PORT")
+        .ok()
+        .and_then(|s| s.parse::<u16>().ok())
+        .unwrap_or(8765)
+}
 
 fn find_brain_root() -> PathBuf {
     if let Ok(env_root) = std::env::var("BRAIN_ROOT") {
@@ -42,14 +51,64 @@ fn find_brain_root() -> PathBuf {
     PathBuf::from(".")
 }
 
-fn port_open() -> bool {
-    TcpStream::connect_timeout(&"127.0.0.1:8765".parse().unwrap(), Duration::from_millis(180)).is_ok()
+/// Sends an HTTP GET /api/health request and returns true only when HTTP 200 OK is received.
+fn backend_is_healthy(port: u16) -> bool {
+    let addr: SocketAddr = match format!("127.0.0.1:{}", port).parse() {
+        Ok(a) => a,
+        Err(_) => return false,
+    };
+    let mut stream = match TcpStream::connect_timeout(&addr, Duration::from_millis(250)) {
+        Ok(s) => s,
+        Err(_) => return false,
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(400)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(400)));
+    let req = format!(
+        "GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n",
+        port
+    );
+    if stream.write_all(req.as_bytes()).is_err() {
+        return false;
+    }
+    let mut buf = [0u8; 256];
+    match stream.read(&mut buf) {
+        Ok(n) if n > 0 => {
+            let head = String::from_utf8_lossy(&buf[..n]);
+            head.starts_with("HTTP/1.1 200") || head.starts_with("HTTP/1.0 200")
+        }
+        _ => false,
+    }
 }
 
-fn spawn_python_backend(root: &PathBuf) -> Option<Child> {
-    if port_open() {
+fn log_line(log_file: &Arc<Mutex<Option<std::fs::File>>>, tag: &str, line: &str) {
+    eprintln!("[second-brain:{}] {}", tag, line);
+    if let Ok(mut guard) = log_file.lock() {
+        if let Some(f) = guard.as_mut() {
+            let _ = writeln!(f, "[{}] {}", tag, line);
+            let _ = f.flush();
+        }
+    }
+}
+
+fn spawn_python_backend(root: &PathBuf, port: u16) -> Option<Child> {
+    let log_dir = root.join("vault").join(".brain");
+    let _ = create_dir_all(&log_dir);
+    let file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_dir.join("tauri-backend.log"))
+        .ok();
+    let log_file = Arc::new(Mutex::new(file));
+
+    if backend_is_healthy(port) {
+        log_line(
+            &log_file,
+            "tauri",
+            &format!("Backend already healthy on http://127.0.0.1:{}", port),
+        );
         return None;
     }
+
     let py = if cfg!(target_os = "windows") {
         root.join(".venv").join("Scripts").join("python.exe")
     } else {
@@ -57,27 +116,95 @@ fn spawn_python_backend(root: &PathBuf) -> Option<Child> {
     };
     let backend_dir = root.join("backend");
     if !py.exists() || !backend_dir.exists() {
+        log_line(
+            &log_file,
+            "error",
+            &format!(
+                "Missing Python venv ({:?}) or backend dir ({:?})",
+                py, backend_dir
+            ),
+        );
         return None;
     }
-    let mut cmd = Command::new(py);
-    cmd.args(["-m", "brain"])
-        .current_dir(backend_dir)
+
+    log_line(
+        &log_file,
+        "tauri",
+        &format!(
+            "Spawning Python backend: {:?} -m brain (port={}, root={:?})",
+            py, port, root
+        ),
+    );
+
+    let mut cmd = Command::new(&py);
+    cmd.args(["-u", "-m", "brain"])
+        .current_dir(&backend_dir)
         .env("BRAIN_ROOT", root)
+        .env("BRAIN_PORT", port.to_string())
+        .env("PYTHONUNBUFFERED", "1")
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
 
     #[cfg(target_os = "windows")]
     cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
 
-    let child = cmd.spawn().ok()?;
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while Instant::now() < deadline {
-        if port_open() {
-            break;
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            log_line(&log_file, "error", &format!("Failed to spawn Python backend: {}", e));
+            return None;
         }
-        std::thread::sleep(Duration::from_millis(150));
+    };
+
+    // Stream Python stdout & stderr to terminal and tauri-backend.log
+    if let Some(stdout) = child.stdout.take() {
+        let lf = Arc::clone(&log_file);
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                log_line(&lf, "stdout", &line);
+            }
+        });
     }
+    if let Some(stderr) = child.stderr.take() {
+        let lf = Arc::clone(&log_file);
+        std::thread::spawn(move || {
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                log_line(&lf, "stderr", &line);
+            }
+        });
+    }
+
+    // Readiness loop: wait until http://127.0.0.1:<port>/api/health responds 200 OK (up to 20s)
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < deadline {
+        if backend_is_healthy(port) {
+            log_line(
+                &log_file,
+                "tauri",
+                &format!("Backend /api/health returned 200 OK on port {}", port),
+            );
+            return Some(child);
+        }
+        if let Ok(Some(status)) = child.try_wait() {
+            log_line(
+                &log_file,
+                "error",
+                &format!("Python backend exited prematurely with status: {}", status),
+            );
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+
+    log_line(
+        &log_file,
+        "warn",
+        &format!(
+            "Timed out waiting 20s for /api/health on port {}; showing window anyway",
+            port
+        ),
+    );
     Some(child)
 }
 
@@ -85,8 +212,13 @@ fn main() {
     tauri::Builder::default()
         .setup(|app| {
             let root = find_brain_root();
-            let child = spawn_python_backend(&root);
+            let port = brain_port();
+            let child = spawn_python_backend(&root, port);
             app.manage(BackendProcess(Mutex::new(child)));
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.show();
+                let _ = win.set_focus();
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
