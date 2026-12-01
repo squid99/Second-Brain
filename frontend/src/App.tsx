@@ -7,6 +7,7 @@ import Editor from "./components/Editor";
 import Sidebar from "./components/Sidebar";
 import RightPanel from "./components/RightPanel";
 import QuickSwitcher from "./components/QuickSwitcher";
+import PromptModal from "./components/PromptModal";
 
 type DragTarget = "left" | "right" | "split" | null;
 type ManualTab = "linking" | "ai" | "editor" | "shortcuts";
@@ -419,6 +420,7 @@ export default function App() {
       </div>
 
       {switcher && <QuickSwitcher />}
+      <PromptModal />
 
       {/* Quick Capture Modal */}
       {captureOpen && (
@@ -594,18 +596,20 @@ export default function App() {
                       </p>
                     </div>
                     <div className="manual-box">
-                      <h4>◎ Follow AI Camera Mode</h4>
+                      <h4>🛡 AI Shield, 🔒 Lock & 👁‍🗨 Private</h4>
                       <p>
-                        Toggle <strong>◎ Follow AI</strong> in the top bar to make the graph camera
-                        automatically glide to whichever node an AI agent touches in real time.
+                        Toggle <strong>🛡 AI: Full / Append / Read-Only</strong> in the top bar to
+                        sandbox all MCP agents globally. Lock individual notes with{" "}
+                        <strong>🔒</strong> (blocks AI overwrites/deletes) or mark them{" "}
+                        <strong>👁‍🗨 Private</strong> (hidden completely from AI).
                       </p>
                     </div>
                     <div className="manual-box">
-                      <h4>✦ Autonomous Gardener Agent</h4>
+                      <h4>✦ Ask AI Co-Pilot & Gardener</h4>
                       <p>
-                        Click <strong>✦ Gardener</strong> in the top bar to scan the vault with{" "}
-                        <code>BAAI/bge-small-en-v1.5</code> embeddings and automatically weave links
-                        between high-similarity unlinked notes.
+                        Use the <strong>✦ Ask AI</strong> tab in the right panel to query your vault
+                        with live graph citations, or click <strong>✦ Gardener</strong> to weave
+                        semantic links and synthesize unresolved ghost notes.
                       </p>
                     </div>
                   </div>
@@ -646,11 +650,11 @@ export default function App() {
                       </p>
                     </div>
                     <div className="manual-box">
-                      <h4>800 ms Autosave & Merge Protection</h4>
+                      <h4>↺ Version History, Diffs & Merge Safety</h4>
                       <p>
-                        Edits save automatically 800 ms after typing stops. If an AI edits the same
-                        note simultaneously, a conflict banner lets you choose{" "}
-                        <strong>Load theirs</strong> or <strong>Keep mine</strong>.
+                        Every AI or human edit automatically records a snapshot. Click{" "}
+                        <strong>↺</strong> in the editor header to inspect line-by-line diffs and
+                        revert in one click. Simultaneous edits trigger a 409 diff banner.
                       </p>
                     </div>
                   </div>

@@ -104,6 +104,7 @@ export default function Editor({ noteId }: { noteId: string }) {
   const setFilters = useStore((s) => s.setFilters);
   const refreshMeta = useStore((s) => s.refreshMeta);
   const notify = useStore((s) => s.notify);
+  const openDialog = useStore((s) => s.openDialog);
 
   const [note, setNote] = useState<Note | null>(null);
   const [content, setContent] = useState("");
@@ -312,32 +313,47 @@ export default function Editor({ noteId }: { noteId: string }) {
     }
   };
 
-  const handleDelete = async () => {
+  const handleDelete = () => {
     if (!note) return;
-    if (!window.confirm(`Move "${note.title}" to trash?`)) return;
-    try {
-      await api.remove(note.id);
-      await refreshMeta();
-      notify("Moved to Trash", `[[${note.title}]] (restorable from sidebar)`, "info");
-      open(null, false);
-    } catch (e: any) {
-      notify("Delete failed", e?.message || "Error", "warn");
-    }
+    openDialog({
+      mode: "confirm",
+      title: "Move Note to Trash",
+      message: `Move "${note.title}" to vault/.trash/? You can restore it anytime from the Trash drawer.`,
+      confirmLabel: "Move to Trash",
+      danger: true,
+      onConfirm: async () => {
+        try {
+          await api.remove(note.id);
+          await refreshMeta();
+          notify("Moved to Trash", `[[${note.title}]] (restorable from sidebar)`, "info");
+          open(null, false);
+        } catch (e: any) {
+          notify("Delete failed", e?.message || "Error", "warn");
+        }
+      },
+    });
   };
 
-  const handleAddTag = async () => {
+  const handleAddTag = () => {
     if (!note) return;
-    const t = window.prompt("Add tag (e.g. architecture/graph):");
-    if (!t || !t.trim()) return;
-    try {
-      const updated = await api.addTags(note.id, [t.trim().replace(/^#/, "")]);
-      setNote(updated);
-      setContent(updated.content);
-      setBaseHash(updated.hash);
-      await refreshMeta();
-    } catch {
-      // ignore
-    }
+    openDialog({
+      mode: "prompt",
+      title: `Add Tag to "${note.title}"`,
+      placeholder: "e.g. architecture/graph",
+      confirmLabel: "Add Tag",
+      onConfirm: async (t) => {
+        if (!t || !t.trim()) return;
+        try {
+          const updated = await api.addTags(note.id, [t.trim().replace(/^#/, "")]);
+          setNote(updated);
+          setContent(updated.content);
+          setBaseHash(updated.hash);
+          await refreshMeta();
+        } catch {
+          // ignore
+        }
+      },
+    });
   };
 
   const handleRemoveTag = async (tag: string) => {
@@ -516,38 +532,115 @@ export default function Editor({ noteId }: { noteId: string }) {
     ? (note.frontmatter.ai_links as string[])
     : [];
 
+  const availableModes: EditorMode[] =
+    workspaceView === "split" ? ["edit", "preview"] : ["edit", "split", "preview"];
+
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
       <div className="editor-header">
-        <div className="editor-title-group">
-          {renaming ? (
-            <input
-              className="editor-title-input"
-              value={titleDraft}
-              onChange={(e) => setTitleDraft(e.target.value)}
-              onBlur={commitRename}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") commitRename();
-                if (e.key === "Escape") {
+        {/* Row 1: Title + Compact Action Toolbar (never clips even in narrow Split view) */}
+        <div className="editor-header-row">
+          <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0, flex: 1 }}>
+            {renaming ? (
+              <input
+                className="editor-title-input"
+                value={titleDraft}
+                onChange={(e) => setTitleDraft(e.target.value)}
+                onBlur={commitRename}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") commitRename();
+                  if (e.key === "Escape") {
+                    setTitleDraft(note.title);
+                    setRenaming(false);
+                  }
+                }}
+                autoFocus
+              />
+            ) : (
+              <span
+                className="editor-title"
+                style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                onClick={() => {
                   setTitleDraft(note.title);
-                  setRenaming(false);
-                }
-              }}
-              autoFocus
-            />
-          ) : (
-            <span
-              className="editor-title"
-              onClick={() => {
-                setTitleDraft(note.title);
-                setRenaming(true);
-              }}
-              title="Click to rename note (rewrites [[wikilinks]] across vault)"
-            >
-              {note.title}
-            </span>
-          )}
+                  setRenaming(true);
+                }}
+                title="Click to rename note (rewrites [[wikilinks]] across vault)"
+              >
+                {note.title}
+              </span>
+            )}
+          </div>
 
+          <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
+            <button
+              className={`btn ${note.protected ? "cyan active" : ""}`}
+              style={{ padding: "2px 6px", fontSize: 11 }}
+              onClick={() => handleToggleFlag("protected")}
+              title={
+                note.protected
+                  ? "Locked against AI overwrites, renames & deletes (click to unlock)"
+                  : "Lock note against AI overwrites, renames & deletes"
+              }
+            >
+              {note.protected ? "🔒" : "🔓"}
+            </button>
+            <button
+              className={`btn ${note.private ? "active" : ""}`}
+              style={{ padding: "2px 6px", fontSize: 11 }}
+              onClick={() => handleToggleFlag("private")}
+              title={
+                note.private
+                  ? "Private — hidden from AI agents & MCP tools (click to make visible)"
+                  : "Mark Private (hide from AI agents & MCP tools)"
+              }
+            >
+              {note.private ? "👁‍🗨" : "👁"}
+            </button>
+            <button
+              className={`btn ${historyOpen ? "active" : ""}`}
+              style={{ padding: "2px 7px", fontSize: 11 }}
+              onClick={() => {
+                const next = !historyOpen;
+                setHistoryOpen(next);
+                if (next) fetchHistory();
+              }}
+              title="Version History & Diffs"
+            >
+              ↺
+            </button>
+            <button
+              className={`btn ${propsOpen ? "active" : ""}`}
+              style={{ padding: "2px 7px", fontSize: 11 }}
+              onClick={() => setPropsOpen((v) => !v)}
+              title="Properties & Frontmatter Drawer"
+            >
+              ⚙
+            </button>
+            <div className="seg-group">
+              {availableModes.map((m) => (
+                <button
+                  key={m}
+                  className={`seg-btn ${mode === m ? "active" : ""}`}
+                  style={{ padding: "2px 7px", fontSize: 11 }}
+                  onClick={() => setMode(m)}
+                >
+                  {m}
+                </button>
+              ))}
+            </div>
+            <button
+              className="btn"
+              style={{ padding: "2px 6px", fontSize: 11, color: "var(--danger)" }}
+              onClick={handleDelete}
+              title="Move note to trash"
+            >
+              🗑
+            </button>
+          </div>
+        </div>
+
+        {/* Row 2: Author/AI Badges, Tags & Save Status */}
+        <div className="editor-title-group">
           <span className={`badge ${note.author}`} title="Original Author">
             {note.author}
           </span>
@@ -572,73 +665,15 @@ export default function Editor({ noteId }: { noteId: string }) {
           ))}
           <button
             className="btn"
-            style={{ padding: "1px 6px", fontSize: 11 }}
+            style={{ padding: "1px 6px", fontSize: 10.5 }}
             onClick={handleAddTag}
             title="Add tag"
           >
             + #
           </button>
-          <span style={{ fontSize: 11, color: "var(--text-faint)" }}>
+          <span style={{ fontSize: 11, color: "var(--text-faint)", marginLeft: "auto" }}>
             {saving ? "saving…" : dirty ? "unsaved" : `${relTime(note.updated)}`}
           </span>
-        </div>
-
-        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          <button
-            className={`btn ${note.protected ? "cyan active" : ""}`}
-            style={{ padding: "3px 7px", fontSize: 11.5 }}
-            onClick={() => handleToggleFlag("protected")}
-            title="Lock note against AI overwrites, renames & deletes (protected: true)"
-          >
-            {note.protected ? "🔒 Locked" : "🔓"}
-          </button>
-          <button
-            className={`btn ${note.private ? "active" : ""}`}
-            style={{ padding: "3px 7px", fontSize: 11.5 }}
-            onClick={() => handleToggleFlag("private")}
-            title="Hide note completely from AI agents & MCP tools (private: true)"
-          >
-            {note.private ? "👁‍🗨 Private" : "👁"}
-          </button>
-          <button
-            className={`btn ${historyOpen ? "active" : ""}`}
-            style={{ padding: "3px 8px", fontSize: 11.5 }}
-            onClick={() => {
-              const next = !historyOpen;
-              setHistoryOpen(next);
-              if (next) fetchHistory();
-            }}
-            title="Inspect Version History & Diffs"
-          >
-            ↺ History
-          </button>
-          <button
-            className={`btn ${propsOpen ? "active" : ""}`}
-            style={{ padding: "3px 8px", fontSize: 11.5 }}
-            onClick={() => setPropsOpen((v) => !v)}
-            title="Toggle Properties & Frontmatter Drawer"
-          >
-            ⚙ Props
-          </button>
-          <div className="seg-group">
-            {(["edit", "split", "preview"] as const).map((m) => (
-              <button
-                key={m}
-                className={`seg-btn ${mode === m ? "active" : ""}`}
-                onClick={() => setMode(m)}
-              >
-                {m}
-              </button>
-            ))}
-          </div>
-          <button
-            className="btn"
-            style={{ padding: "3px 7px", color: "var(--danger)" }}
-            onClick={handleDelete}
-            title="Move note to trash"
-          >
-            🗑
-          </button>
         </div>
       </div>
 

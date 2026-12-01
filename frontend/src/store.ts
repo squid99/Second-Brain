@@ -34,6 +34,17 @@ export interface ToastItem {
   detail?: string;
 }
 
+export interface DialogConfig {
+  mode: "prompt" | "confirm";
+  title: string;
+  message?: string;
+  placeholder?: string;
+  defaultValue?: string;
+  confirmLabel?: string;
+  danger?: boolean;
+  onConfirm: (value: string) => void;
+}
+
 interface State {
   graph: Graph;
   graphVersion: number;
@@ -43,6 +54,7 @@ interface State {
   activity: BrainEvent[];
   agents: Record<string, AgentPresence>;
   toasts: ToastItem[];
+  dialog: DialogConfig | null;
   helpOpen: boolean;
   openId: string | null;
   view: View;
@@ -65,6 +77,8 @@ interface State {
   updateAgent: (p: AgentPresence) => void;
   notify: (title: string, detail?: string, kind?: ToastItem["kind"]) => void;
   dismissToast: (id: number) => void;
+  openDialog: (cfg: DialogConfig) => void;
+  closeDialog: () => void;
   set: (p: Partial<State>) => void;
 }
 
@@ -79,6 +93,7 @@ export const useStore = create<State>((set, get) => ({
   activity: [],
   agents: {},
   toasts: [],
+  dialog: null,
   helpOpen: false,
   openId: null,
   view: "graph",
@@ -172,4 +187,6 @@ export const useStore = create<State>((set, get) => ({
   dismissToast: (id) => {
     set({ toasts: get().toasts.filter((t) => t.id !== id) });
   },
+  openDialog: (cfg) => set({ dialog: cfg }),
+  closeDialog: () => set({ dialog: null }),
 }));

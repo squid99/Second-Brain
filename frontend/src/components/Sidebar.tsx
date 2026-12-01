@@ -24,6 +24,7 @@ export default function Sidebar() {
   const refreshMeta = useStore((s) => s.refreshMeta);
   const loadGraph = useStore((s) => s.loadGraph);
   const notify = useStore((s) => s.notify);
+  const openDialog = useStore((s) => s.openDialog);
 
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [query, setQuery] = useState("");
@@ -105,45 +106,70 @@ export default function Sidebar() {
     return () => clearTimeout(timer);
   }, [query, mode, tab]);
 
-  const handleNewNote = async () => {
-    const raw = window.prompt("New note title (or folder/title):");
-    if (!raw || !raw.trim()) return;
-    const clean = raw.trim().replace(/\\/g, "/");
-    const parts = clean.split("/");
-    const title = parts.pop()!;
-    const folder = parts.join("/");
-    try {
-      const created = await api.create(title, folder);
-      await refreshMeta();
-      open(created.id, true);
-    } catch (e: any) {
-      notify("Could not create note", e?.message || "Error", "warn");
-    }
+  const handleNewNote = () => {
+    openDialog({
+      mode: "prompt",
+      title: "Create New Note",
+      placeholder: "Note title (or Folder/Note Title)",
+      confirmLabel: "Create Note",
+      onConfirm: async (raw) => {
+        if (!raw || !raw.trim()) return;
+        const clean = raw.trim().replace(/\\/g, "/");
+        const parts = clean.split("/");
+        const title = parts.pop()!;
+        const folder = parts.join("/");
+        try {
+          const created = await api.create(title, folder);
+          await refreshMeta();
+          notify("Created note", `[[${created.title}]]`, "success");
+          open(created.id, true);
+        } catch (e: any) {
+          notify("Could not create note", e?.message || "Error", "warn");
+        }
+      },
+    });
   };
 
-  const handleNewFolder = async () => {
-    const path = window.prompt("New folder path:");
-    if (!path || !path.trim()) return;
-    try {
-      await api.folder(path.trim());
-      await refreshMeta();
-    } catch (e: any) {
-      notify("Could not create folder", e?.message || "Error", "warn");
-    }
+  const handleNewFolder = () => {
+    openDialog({
+      mode: "prompt",
+      title: "Create New Folder",
+      placeholder: "e.g. Projects/Research",
+      confirmLabel: "Create Folder",
+      onConfirm: async (path) => {
+        if (!path || !path.trim()) return;
+        try {
+          await api.folder(path.trim());
+          await refreshMeta();
+          notify("Created folder", path.trim(), "success");
+        } catch (e: any) {
+          notify("Could not create folder", e?.message || "Error", "warn");
+        }
+      },
+    });
   };
 
-  const handleRenameNote = async (id: string, currentName: string) => {
+  const handleRenameNote = (id: string, currentName: string) => {
     const folder = id.includes("/") ? id.slice(0, id.lastIndexOf("/")) : "";
-    const nextTitle = window.prompt("Rename note to:", currentName);
-    if (!nextTitle || !nextTitle.trim() || nextTitle.trim() === currentName) return;
-    const newId = folder ? `${folder}/${nextTitle.trim()}` : nextTitle.trim();
-    try {
-      const renamed = await api.rename(id, newId);
-      await refreshMeta();
-      if (openId === id) open(renamed.id, false);
-    } catch (e: any) {
-      notify("Could not rename note", e?.message || "Error", "warn");
-    }
+    openDialog({
+      mode: "prompt",
+      title: "Rename Note",
+      message: "All incoming [[wikilinks]] across the vault will be updated automatically.",
+      defaultValue: currentName,
+      confirmLabel: "Rename",
+      onConfirm: async (nextTitle) => {
+        if (!nextTitle || !nextTitle.trim() || nextTitle.trim() === currentName) return;
+        const newId = folder ? `${folder}/${nextTitle.trim()}` : nextTitle.trim();
+        try {
+          const renamed = await api.rename(id, newId);
+          await refreshMeta();
+          notify("Renamed note", `[[${currentName}]] → [[${renamed.title}]]`, "success");
+          if (openId === id) open(renamed.id, false);
+        } catch (e: any) {
+          notify("Could not rename note", e?.message || "Error", "warn");
+        }
+      },
+    });
   };
 
   const handleMoveNoteToFolder = async (noteId: string, targetFolder: string) => {
@@ -161,16 +187,25 @@ export default function Sidebar() {
     }
   };
 
-  const handleDeleteNote = async (id: string, name: string) => {
-    if (!window.confirm(`Move "${name}" to trash?`)) return;
-    try {
-      await api.remove(id);
-      await refreshMeta();
-      fetchTrash();
-      if (openId === id) open(null, false);
-    } catch (e: any) {
-      notify("Could not delete note", e?.message || "Error", "warn");
-    }
+  const handleDeleteNote = (id: string, name: string) => {
+    openDialog({
+      mode: "confirm",
+      title: "Move Note to Trash",
+      message: `Move "${name}" to vault/.trash/? You can restore it anytime.`,
+      confirmLabel: "Move to Trash",
+      danger: true,
+      onConfirm: async () => {
+        try {
+          await api.remove(id);
+          await refreshMeta();
+          fetchTrash();
+          notify("Moved to Trash", `[[${name}]]`, "info");
+          if (openId === id) open(null, false);
+        } catch (e: any) {
+          notify("Could not delete note", e?.message || "Error", "warn");
+        }
+      },
+    });
   };
 
   const handleRestore = async (trash_id: string) => {
@@ -249,7 +284,12 @@ export default function Sidebar() {
         onClick={() => open(id, true)}
         onContextMenu={(e) => {
           e.preventDefault();
-          setCtxMenu({ x: e.clientX, y: e.clientY, id, name: node.name });
+          setCtxMenu({
+            x: Math.max(8, Math.min(e.clientX, window.innerWidth - 200)),
+            y: Math.max(8, Math.min(e.clientY, window.innerHeight - 210)),
+            id,
+            name: node.name,
+          });
         }}
         title="Click to open · Drag onto a folder to move · Right-click for actions"
       >

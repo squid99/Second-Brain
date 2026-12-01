@@ -193,6 +193,12 @@ export default function GraphView() {
   const [localDepth, setLocalDepth] = useState<0 | 1 | 2 | 3>(0);
   const [showClusters, setShowClusters] = useState(true);
   const [radarCollapsed, setRadarCollapsed] = useState(false);
+  const isCompact = size.width < 560;
+
+  // Auto-collapse AI Presence Radar when the graph pane narrows (e.g., Split view) so it never occludes Time-Travel/legend
+  useEffect(() => {
+    if (isCompact) setRadarCollapsed(true);
+  }, [isCompact]);
 
   // Visual dot-to-dot linking state
   const [linkMode, setLinkMode] = useState(false);
@@ -429,8 +435,8 @@ export default function GraphView() {
   }, [focusTick, focusId, graph.nodes]);
 
   const handleFitView = useCallback(() => {
-    fgRef.current?.zoomToFit(600, 56);
-  }, []);
+    fgRef.current?.zoomToFit(600, isCompact ? 68 : 98);
+  }, [isCompact]);
 
   const syncPinnedCount = useCallback(() => {
     const c = graph.nodes.filter((n) => n.fx !== undefined).length;
@@ -527,29 +533,30 @@ export default function GraphView() {
   const handleNodeRightClick = useCallback((node: any, event: MouseEvent) => {
     event.preventDefault();
     const n = node as GraphNode;
-    setNodeMenu({ x: event.clientX, y: event.clientY, node: n });
+    const clampedX = Math.max(8, Math.min(event.clientX, window.innerWidth - 235));
+    const clampedY = Math.max(8, Math.min(event.clientY, window.innerHeight - 310));
+    setNodeMenu({ x: clampedX, y: clampedY, node: n });
   }, []);
 
-  // Generous custom pointer hitbox: covers full node circle + outer halo + label pill below it
+  // Exact pointer hitbox: covers full visual orb + tight screen-space cushion AND the exact measured label pill below it
   const paintNodePointerArea = useCallback(
     (node: any, color: string, ctx: CanvasRenderingContext2D, globalScale: number) => {
-      const n = node as GraphNode;
+      const n = node as GraphNode & { _pillBox?: [number, number, number, number] };
       const x = n.x ?? 0;
       const y = n.y ?? 0;
       const r = nodeRadius(n);
-      const hitR = r + Math.max(7, 10 / Math.sqrt(globalScale));
+      const cushion = Math.min(6, Math.max(2.5, 5 / Math.max(0.4, globalScale)));
+      const hitR = r + cushion;
 
       ctx.fillStyle = color;
       ctx.beginPath();
       ctx.arc(x, y, hitR, 0, Math.PI * 2);
       ctx.fill();
 
-      if (!n.ghost || globalScale > 1.3) {
-        const fontSize = Math.max(3.8, 10.5 / Math.sqrt(globalScale));
-        const approxW = Math.min(130, Math.max(36, n.title.length * fontSize * 0.58));
-        const boxH = fontSize + 7 / Math.sqrt(globalScale);
-        const boxY = y + r + 2 / Math.sqrt(globalScale);
-        ctx.fillRect(x - approxW / 2, boxY, approxW, boxH);
+      // Use the exact measured pill rectangle recorded during paintNode so clicking/dragging the label always hits the node
+      if (n._pillBox) {
+        const [bx, by, bw, bh] = n._pillBox;
+        ctx.fillRect(bx - 1, by - 1, bw + 2, bh + 2);
       }
     },
     []
@@ -909,6 +916,7 @@ export default function GraphView() {
         const boxH = fontSize + padY * 2;
         const boxX = x - boxW / 2;
         const boxY = y + r + 3.5 / Math.sqrt(globalScale);
+        (n as any)._pillBox = [boxX, boxY, boxW, boxH];
 
         roundRectPath(ctx, boxX, boxY, boxW, boxH, 3.5 / Math.sqrt(globalScale));
         ctx.fillStyle = isFocus
@@ -938,6 +946,8 @@ export default function GraphView() {
           ? "#ffffff"
           : `rgba(226, 232, 240, ${alpha})`;
         ctx.fillText(labelText, x, boxY + boxH / 2 + 0.3 / Math.sqrt(globalScale));
+      } else {
+        (n as any)._pillBox = undefined;
       }
 
       ctx.restore();
@@ -1118,16 +1128,18 @@ export default function GraphView() {
     >
       <div className="graph-hud-top">
         <div className="graph-hud-group">
-          <span style={{ fontSize: 11, color: "var(--text-dim)", padding: "0 4px" }}>
-            Scope:
-          </span>
+          {!isCompact && (
+            <span style={{ fontSize: 11, color: "var(--text-dim)", padding: "0 4px" }}>
+              Scope:
+            </span>
+          )}
           <div className="seg-group">
             <button
               className={`seg-btn ${localDepth === 0 ? "active" : ""}`}
               onClick={() => setLocalDepth(0)}
               title="Show entire knowledge graph"
             >
-              Global
+              {isCompact ? "All" : "Global"}
             </button>
             {([1, 2] as const).map((d) => (
               <button
@@ -1157,7 +1169,7 @@ export default function GraphView() {
                 padding: "0 4px",
               }}
             >
-              {hopMap.size} nodes
+              {hopMap.size}n
             </span>
           )}
           {pathNodes && (
@@ -1167,7 +1179,7 @@ export default function GraphView() {
               onClick={() => setPathNodes(null)}
               title="Clear shortest-path highlight"
             >
-              ⟿ Path ({pathNodes.length - 1} hops) ✕
+              ⟿ {pathNodes.length - 1}h ✕
             </button>
           )}
         </div>
@@ -1190,7 +1202,7 @@ export default function GraphView() {
             }}
             title="Bind one dot to another visually (or hold Shift + Click any dot)"
           >
-            🔗 Connect Dots
+            {isCompact ? "🔗" : "🔗 Connect Dots"}
           </button>
           {pinnedCount > 0 && (
             <button
@@ -1198,7 +1210,7 @@ export default function GraphView() {
               onClick={handleUnpinAll}
               title="Release all pinned dots"
             >
-              📌 Unpin ({pinnedCount})
+              {isCompact ? `📌${pinnedCount}` : `📌 Unpin (${pinnedCount})`}
             </button>
           )}
           <button
@@ -1206,14 +1218,14 @@ export default function GraphView() {
             onClick={() => setShowClusters((v) => !v)}
             title="Toggle folder cluster nebula halos"
           >
-            ◌ Clusters
+            {isCompact ? "◌" : "◌ Clusters"}
           </button>
           <button
             className="btn"
             onClick={handleFitView}
             title="Fit graph in viewport"
           >
-            ⛶ Fit
+            {isCompact ? "⛶" : "⛶ Fit"}
           </button>
         </div>
       </div>
@@ -1300,24 +1312,40 @@ export default function GraphView() {
         </div>
       )}
 
-      {/* Time-Travel Scrubber Bar (bottom-left above legend) */}
-      <div className="time-travel-bar" title="Scrub back in time to replay how your vault grew">
-        <span>⏱ Time-Travel</span>
-        <input
-          type="range"
-          min={15}
-          max={100}
-          value={timePct}
-          onChange={(e) => setTimePct(Number(e.target.value))}
-          className="time-slider"
-        />
-        <span style={{ fontFamily: "var(--font-mono)", color: timePct < 100 ? "var(--cyan)" : "var(--text-dim)" }}>
-          {timePct === 100 ? "LIVE" : `${timePct}% (${graphData.nodes.length}n)`}
-        </span>
-      </div>
+      {/* Time-Travel Scrubber Bar (hidden in ultra-narrow Split panes to keep bottom clean) */}
+      {!isCompact && (
+        <div className="time-travel-bar" title="Scrub back in time to replay how your vault grew">
+          <span>⏱ Time-Travel</span>
+          <input
+            type="range"
+            min={15}
+            max={100}
+            value={timePct}
+            onChange={(e) => setTimePct(Number(e.target.value))}
+            className="time-slider"
+          />
+          <span
+            style={{
+              fontFamily: "var(--font-mono)",
+              color: timePct < 100 ? "var(--cyan)" : "var(--text-dim)",
+            }}
+          >
+            {timePct === 100 ? "LIVE" : `${timePct}% (${graphData.nodes.length}n)`}
+          </span>
+        </div>
+      )}
 
       {/* Persistent AI Presence Radar Dock (bottom-right of graph canvas) */}
-      <div className="ai-radar-dock">
+      <div
+        className="ai-radar-dock"
+        style={
+          radarCollapsed
+            ? { width: "auto", minWidth: 165 }
+            : isCompact
+            ? { width: Math.min(255, size.width - 24), bottom: 48 }
+            : undefined
+        }
+      >
         <div
           className="ai-radar-header"
           onClick={() => setRadarCollapsed((v) => !v)}
@@ -1569,10 +1597,10 @@ export default function GraphView() {
         onNodeRightClick={handleNodeRightClick}
         onNodeDragEnd={(node: any) => {
           const n = node as GraphNode;
-          if (n.fx !== undefined) {
-            n.fx = n.x;
-            n.fy = n.y;
-          }
+          // Auto-pin node where the user dropped it so spatial layouts stay intentional
+          n.fx = n.x;
+          n.fy = n.y;
+          syncPinnedCount();
           persistLayoutSoon();
         }}
         onEngineStop={persistLayoutSoon}

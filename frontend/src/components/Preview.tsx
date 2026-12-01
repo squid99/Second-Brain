@@ -146,6 +146,30 @@ function TranscludeEmbed({ targetSpec }: { targetSpec: string }) {
   );
 }
 
+function stripCalloutHeader(node: React.ReactNode): React.ReactNode {
+  let stripped = false;
+  const walk = (n: React.ReactNode): React.ReactNode => {
+    if (stripped) return n;
+    if (typeof n === "string") {
+      const m = n.match(/^\s*\[!(note|tip|important|warning|caution)\][^\n]*\n?/i);
+      if (m) {
+        stripped = true;
+        return n.slice(m[0].length);
+      }
+      return n;
+    }
+    if (Array.isArray(n)) {
+      return n.map(walk);
+    }
+    if (React.isValidElement(n) && n.props && "children" in (n.props as any)) {
+      const nextChildren = walk((n.props as any).children);
+      return React.cloneElement(n as React.ReactElement<any>, undefined, nextChildren);
+    }
+    return n;
+  };
+  return walk(node);
+}
+
 const CALLOUT_ICONS: Record<string, string> = {
   note: "ℹ",
   tip: "✦",
@@ -213,13 +237,14 @@ export default function Preview({
             if (m) {
               const kind = m[1].toLowerCase();
               const firstLineTitle = m[2].split("\n")[0].trim() || kind.toUpperCase();
+              const cleanedBody = stripCalloutHeader(children);
               return (
                 <div className={`callout-box ${kind}`}>
                   <div className="callout-title">
                     <span>{CALLOUT_ICONS[kind] || "ℹ"}</span>
                     <span>{firstLineTitle}</span>
                   </div>
-                  <div style={{ color: "var(--text)" }}>{children}</div>
+                  <div style={{ color: "var(--text)" }}>{cleanedBody}</div>
                 </div>
               );
             }
