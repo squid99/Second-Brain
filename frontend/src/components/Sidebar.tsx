@@ -44,6 +44,78 @@ export default function Sidebar() {
   const [trashOpen, setTrashOpen] = useState(false);
   const [trashItems, setTrashItems] = useState<TrashItem[]>([]);
 
+  // Local-machine Vault Git Sync state (uses computer's local git + vault/.git only)
+  const [gitStatus, setGitStatus] = useState<{
+    available: boolean;
+    branch: string;
+    dirty: number;
+  } | null>(null);
+  const [gitBusy, setGitBusy] = useState<"pull" | "push" | null>(null);
+
+  const refreshGitStatus = useCallback(() => {
+    api
+      .vaultGitStatus()
+      .then((s) => setGitStatus({ available: s.available, branch: s.branch, dirty: s.dirty }))
+      .catch(() => setGitStatus(null));
+  }, []);
+
+  useEffect(() => {
+    refreshGitStatus();
+    const unsub = onNoteEvent((ev) => {
+      if (
+        ev.type === "note.created" ||
+        ev.type === "note.updated" ||
+        ev.type === "note.deleted" ||
+        ev.type === "note.renamed"
+      ) {
+        refreshGitStatus();
+      }
+    });
+    return () => {
+      unsub();
+    };
+  }, [refreshGitStatus]);
+
+  const handleVaultPull = useCallback(async () => {
+    if (gitBusy) return;
+    setGitBusy("pull");
+    try {
+      const res = await api.vaultGitPull();
+      await Promise.all([refreshMeta(), loadGraph()]);
+      refreshGitStatus();
+      notify("⬇ Vault Pulled", res.summary || `Synced ${res.branch}`, "success");
+    } catch (e: any) {
+      notify("Vault Pull failed", e?.data?.detail || e?.message || "Git error", "warn");
+    } finally {
+      setGitBusy(null);
+    }
+  }, [gitBusy, refreshMeta, loadGraph, refreshGitStatus, notify]);
+
+  const handleVaultPush = useCallback(async () => {
+    if (gitBusy) return;
+    setGitBusy("push");
+    try {
+      const res = await api.vaultGitPush();
+      refreshGitStatus();
+      notify("⬆ Vault Pushed", res.summary || `Pushed ${res.branch}`, "success");
+    } catch (e: any) {
+      notify("Vault Push failed", e?.data?.detail || e?.message || "Git error", "warn");
+    } finally {
+      setGitBusy(null);
+    }
+  }, [gitBusy, refreshGitStatus, notify]);
+
+  useEffect(() => {
+    const onPull = () => handleVaultPull();
+    const onPush = () => handleVaultPush();
+    window.addEventListener("vault-git-pull", onPull);
+    window.addEventListener("vault-git-push", onPush);
+    return () => {
+      window.removeEventListener("vault-git-pull", onPull);
+      window.removeEventListener("vault-git-push", onPush);
+    };
+  }, [handleVaultPull, handleVaultPush]);
+
   const authorById = useMemo(() => {
     const m = new Map<string, { author: "ai" | "human"; protected?: boolean; private?: boolean }>();
     for (const n of notes) m.set(n.id, { author: n.author, protected: n.protected, private: n.private });
@@ -547,6 +619,40 @@ export default function Sidebar() {
               <div className="ref-ctx">Bridges: {b.folders.join(" ↔ ")}</div>
             </div>
           ))}
+        </div>
+      )}
+
+      {gitStatus?.available && (
+        <div className="vault-git-bar">
+          <div className="vault-git-meta" title={`Local vault git branch: ${gitStatus.branch || "main"}`}>
+            <span style={{ color: "var(--cyan)" }}>⎇</span>
+            <span>{gitStatus.branch || "vault"}</span>
+            {gitStatus.dirty > 0 && (
+              <span className="vault-git-dirty" title={`${gitStatus.dirty} local vault changes pending push`}>
+                ● {gitStatus.dirty}
+              </span>
+            )}
+          </div>
+          <div style={{ display: "flex", gap: 4 }}>
+            <button
+              className="btn"
+              style={{ padding: "2px 7px", fontSize: 11 }}
+              disabled={gitBusy !== null}
+              onClick={handleVaultPull}
+              title="Git Pull vault using this computer's local git (Ctrl+Shift+L)"
+            >
+              {gitBusy === "pull" ? "…" : "⬇ Pull"}
+            </button>
+            <button
+              className="btn cyan"
+              style={{ padding: "2px 7px", fontSize: 11 }}
+              disabled={gitBusy !== null}
+              onClick={handleVaultPush}
+              title="Commit & Git Push vault using this computer's local git (Ctrl+Shift+U)"
+            >
+              {gitBusy === "push" ? "…" : "⬆ Push"}
+            </button>
+          </div>
         </div>
       )}
 

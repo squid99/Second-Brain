@@ -74,4 +74,10 @@ export const api = {
     req<{ ai_policy: AIPolicy; protected_notes: string[]; private_notes: string[]; token_path: string }>("GET", "/security"),
   setSecurity: (ai_policy: AIPolicy) =>
     req<{ ok: boolean; ai_policy: AIPolicy }>("PUT", "/security", { ai_policy }),
+  vaultGitStatus: () =>
+    req<{ available: boolean; is_repo: boolean; has_remote: boolean; remote?: string; branch: string; dirty: number; reason?: string }>("GET", "/vault/git/status"),
+  vaultGitPull: () =>
+    req<{ ok: boolean; summary: string; branch: string }>("POST", "/vault/git/pull"),
+  vaultGitPush: () =>
+    req<{ ok: boolean; committed: boolean; summary: string; branch: string }>("POST", "/vault/git/push"),
 };

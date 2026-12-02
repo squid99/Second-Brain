@@ -1574,3 +1574,31 @@ button, input {
   justify-content: center;
   flex-wrap: wrap;
 }
+
+/* Local-Machine Vault Git Sync Footer */
+.vault-git-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 7px 10px;
+  border-top: 1px solid var(--border);
+  background: rgba(12, 14, 23, 0.92);
+  flex-shrink: 0;
+}
+.vault-git-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-dim);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vault-git-dirty {
+  color: var(--amber);
+  font-size: 10.5px;
+}

@@ -95,6 +95,12 @@ export default function App() {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "n") {
         e.preventDefault();
         setCaptureOpen((v) => !v);
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "l") {
+        e.preventDefault();
+        window.dispatchEvent(new CustomEvent("vault-git-pull"));
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "u") {
+        e.preventDefault();
+        window.dispatchEvent(new CustomEvent("vault-git-push"));
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         set({ switcher: !useStore.getState().switcher });
@@ -675,6 +681,10 @@ export default function App() {
                         <span className="kbd">Ctrl+K</span> Quick Switcher + Semantic Search
                         <br />
                         <span className="kbd">Ctrl+Shift+N</span> Quick Capture to Ideas Inbox
+                        <br />
+                        <span className="kbd">Ctrl+Shift+L</span> Git Pull Vault (local git)
+                        <br />
+                        <span className="kbd">Ctrl+Shift+U</span> Git Push Vault (local git)
                         <br />
                         <span className="kbd">Ctrl+E</span> Cycle Editor / Preview Mode
                         <br />

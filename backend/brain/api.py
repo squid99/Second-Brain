@@ -3,8 +3,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import datetime
 import logging
 import os
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -509,6 +512,113 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/activity")
     def activity(limit: int = Query(100, ge=1, le=1000), since: int | None = None):
         return bus.recent(limit, since)
+
+    # ---------- local-machine vault git sync (no hardcoded remotes or credentials) ----------
+    def _find_git_exe() -> str | None:
+        found = shutil.which("git")
+        if found:
+            return found
+        if os.name == "nt":
+            candidates = [
+                Path(r"C:\Program Files\Git\cmd\git.exe"),
+                Path(r"C:\Program Files (x86)\Git\cmd\git.exe"),
+                Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Git" / "cmd" / "git.exe",
+            ]
+            for cand in candidates:
+                if cand.is_file():
+                    return str(cand)
+        return None
+
+    def _run_vault_git(args: list[str], timeout: int = 35) -> subprocess.CompletedProcess[str]:
+        git_exe = _find_git_exe()
+        if not git_exe:
+            raise ValueError("Git is not installed on this computer.")
+        if not (s.vault / ".git").exists():
+            raise ValueError("vault/ is not a git repository on this computer. Run 'git init' inside vault/ to enable sync.")
+        kwargs: dict[str, Any] = {
+            "cwd": str(s.vault),
+            "capture_output": True,
+            "text": True,
+            "timeout": timeout,
+        }
+        if os.name == "nt" and hasattr(subprocess, "CREATE_NO_WINDOW"):
+            kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+        return subprocess.run([git_exe, *args], **kwargs)
+
+    @app.get("/api/vault/git/status")
+    def vault_git_status():
+        git_exe = _find_git_exe()
+        if not git_exe:
+            return {"available": False, "is_repo": False, "has_remote": False, "branch": "", "dirty": 0, "reason": "Git not installed"}
+        if not (s.vault / ".git").exists():
+            return {"available": False, "is_repo": False, "has_remote": False, "branch": "", "dirty": 0, "reason": "No local vault/.git repo"}
+        try:
+            br = _run_vault_git(["rev-parse", "--abbrev-ref", "HEAD"], timeout=10)
+            branch = br.stdout.strip() if br.returncode == 0 else ""
+            rem = _run_vault_git(["remote"], timeout=10)
+            remotes = [r.strip() for r in rem.stdout.splitlines() if r.strip()] if rem.returncode == 0 else []
+            st = _run_vault_git(["status", "--porcelain"], timeout=10)
+            dirty_lines = [ln for ln in st.stdout.splitlines() if ln.strip()] if st.returncode == 0 else []
+            return {
+                "available": len(remotes) > 0,
+                "is_repo": True,
+                "has_remote": len(remotes) > 0,
+                "remote": remotes[0] if remotes else "",
+                "branch": branch,
+                "dirty": len(dirty_lines),
+            }
+        except Exception as e:
+            return {"available": False, "is_repo": True, "has_remote": False, "branch": "", "dirty": 0, "reason": str(e)}
+
+    @app.post("/api/vault/git/pull")
+    def vault_git_pull(c: Ctx = Depends(ctx)):
+        if c.actor.kind == "ai":
+            raise Forbidden("AI agents cannot trigger vault git pull.")
+        st = vault_git_status()
+        if not st.get("available"):
+            raise ValueError(st.get("reason") or "Local vault git remote is not configured on this computer.")
+        res = _run_vault_git(["pull", "--rebase", "--autostash"])
+        if res.returncode != 0:
+            err_msg = (res.stderr or res.stdout or "git pull failed").strip()
+            raise ValueError(err_msg.splitlines()[-1] if err_msg else "git pull failed")
+        # Reload any newly pulled or deleted markdown notes into the live index
+        with svc.lock:
+            existing_ids = set(svc.index.notes.keys())
+            disk_ids: set[str] = set()
+            for p in s.vault.rglob("*.md"):
+                rel = svc._rel(p)
+                if not rel.startswith(".") and "/." not in rel:
+                    disk_ids.add(rel[:-3])
+            for removed in existing_ids - disk_ids:
+                svc.index.remove(removed)
+            svc.load_all()
+        summary = (res.stdout or "Already up to date.").strip().splitlines()[-1]
+        return {"ok": True, "summary": summary, "branch": st.get("branch", "")}
+
+    @app.post("/api/vault/git/push")
+    def vault_git_push(c: Ctx = Depends(ctx)):
+        if c.actor.kind == "ai":
+            raise Forbidden("AI agents cannot trigger vault git push.")
+        st = vault_git_status()
+        if not st.get("available"):
+            raise ValueError(st.get("reason") or "Local vault git remote is not configured on this computer.")
+        add_res = _run_vault_git(["add", "-A"])
+        if add_res.returncode != 0:
+            raise ValueError((add_res.stderr or "git add failed").strip())
+        porcelain = _run_vault_git(["status", "--porcelain"])
+        committed = False
+        if porcelain.stdout.strip():
+            stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+            cm = _run_vault_git(["commit", "-m", f"vault sync: {stamp}"])
+            if cm.returncode != 0:
+                raise ValueError((cm.stderr or cm.stdout or "git commit failed").strip().splitlines()[-1])
+            committed = True
+        push_res = _run_vault_git(["push"])
+        if push_res.returncode != 0:
+            err_msg = (push_res.stderr or push_res.stdout or "git push failed").strip()
+            raise ValueError(err_msg.splitlines()[-1] if err_msg else "git push failed")
+        summary = "Committed & pushed vault changes" if committed else "Vault pushed (everything up to date)"
+        return {"ok": True, "committed": committed, "summary": summary, "branch": st.get("branch", "")}
 
     @app.post("/api/telemetry")
     def telemetry(body: Telemetry, c: Ctx = Depends(ctx)):
