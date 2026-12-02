@@ -37,9 +37,58 @@ export default function Sidebar() {
   const [results, setResults] = useState<SearchHit[]>([]);
   const [searching, setSearching] = useState(false);
 
-  // Drag-and-drop note state
+  // Drag-and-drop note state & Bulk multi-select state
   const [dragNoteId, setDragNoteId] = useState<string | null>(null);
   const [dropFolder, setDropFolder] = useState<string | null>(null);
+  const [bulkMode, setBulkMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+
+  const toggleBulkSelect = (id: string) => {
+    setSelectedIds((cur) =>
+      cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]
+    );
+  };
+
+  const handleBulkTag = () => {
+    if (selectedIds.length === 0) return;
+    openDialog({
+      mode: "prompt",
+      title: `Add Tag to ${selectedIds.length} Selected Notes`,
+      placeholder: "e.g. sprint-1",
+      confirmLabel: "Apply Tag",
+      onConfirm: async (t) => {
+        const clean = t.trim().replace(/^#/, "");
+        if (!clean) return;
+        for (const id of selectedIds) {
+          await api.addTags(id, [clean]).catch(() => {});
+        }
+        await refreshMeta();
+        notify("Bulk Tagged", `Added #${clean} to ${selectedIds.length} notes`, "success");
+        setSelectedIds([]);
+        setBulkMode(false);
+      },
+    });
+  };
+
+  const handleBulkTrash = () => {
+    if (selectedIds.length === 0) return;
+    openDialog({
+      mode: "confirm",
+      title: `Move ${selectedIds.length} Notes to Trash`,
+      message: `Move ${selectedIds.length} selected notes to vault/.trash/? You can restore them anytime.`,
+      confirmLabel: "Move to Trash",
+      danger: true,
+      onConfirm: async () => {
+        for (const id of selectedIds) {
+          await api.remove(id).catch(() => {});
+        }
+        await Promise.all([refreshMeta(), loadGraph()]);
+        notify("Bulk Moved to Trash", `${selectedIds.length} notes moved to Trash`, "info");
+        setSelectedIds([]);
+        setBulkMode(false);
+      },
+    });
+  };
 
   // Structural insights state
   const [insights, setInsights] = useState<GraphInsights | null>(null);
@@ -358,7 +407,7 @@ export default function Sidebar() {
         }}
         className={`tree-row ${openId === id ? "active" : ""}`}
         style={{ paddingLeft: 14 + depth * 14 }}
-        onClick={() => open(id, true)}
+        onClick={() => (bulkMode ? toggleBulkSelect(id) : open(id, true))}
         onContextMenu={(e) => {
           e.preventDefault();
           setCtxMenu({
@@ -370,7 +419,17 @@ export default function Sidebar() {
         }}
         title="Click to open · Drag onto a folder to move · Right-click for actions"
       >
-        <span className={`note-dot ${who}`} />
+        {bulkMode ? (
+          <input
+            type="checkbox"
+            checked={selectedIds.includes(id)}
+            onChange={() => toggleBulkSelect(id)}
+            onClick={(e) => e.stopPropagation()}
+            style={{ accentColor: "var(--cyan)", margin: 0 }}
+          />
+        ) : (
+          <span className={`note-dot ${who}`} />
+        )}
         <span style={{ overflow: "hidden", textOverflow: "ellipsis", flex: 1 }}>
           {node.name}
         </span>
@@ -416,6 +475,17 @@ export default function Sidebar() {
             </span>
             <div style={{ display: "flex", gap: 4 }}>
               <button
+                className={`btn ${bulkMode ? "cyan active" : ""}`}
+                style={{ padding: "2px 6px" }}
+                onClick={() => {
+                  setBulkMode((v) => !v);
+                  setSelectedIds([]);
+                }}
+                title="Bulk select notes (tag or trash multiple notes)"
+              >
+                ☑
+              </button>
+              <button
                 className="btn"
                 style={{ padding: "2px 6px" }}
                 onClick={() => void openOrCreateDailyNote()}
@@ -431,6 +501,31 @@ export default function Sidebar() {
               </button>
             </div>
           </div>
+          {bulkMode && (
+            <div className="bulk-bar">
+              <span style={{ fontSize: 11, color: "var(--cyan)" }}>
+                {selectedIds.length} selected
+              </span>
+              <div style={{ display: "flex", gap: 4 }}>
+                <button
+                  className="btn"
+                  style={{ padding: "1px 6px", fontSize: 10.5 }}
+                  disabled={selectedIds.length === 0}
+                  onClick={handleBulkTag}
+                >
+                  + #Tag
+                </button>
+                <button
+                  className="btn"
+                  style={{ padding: "1px 6px", fontSize: 10.5, color: "var(--danger)" }}
+                  disabled={selectedIds.length === 0}
+                  onClick={handleBulkTrash}
+                >
+                  🗑
+                </button>
+              </div>
+            </div>
+          )}
           <div className="sidebar-body">
             {bookmarks.length > 0 && (
               <div className="bookmarks-section">

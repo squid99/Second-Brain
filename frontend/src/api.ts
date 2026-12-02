@@ -80,4 +80,11 @@ export const api = {
     req<{ ok: boolean; summary: string; branch: string }>("POST", "/vault/git/pull"),
   vaultGitPush: () =>
     req<{ ok: boolean; committed: boolean; summary: string; branch: string }>("POST", "/vault/git/push"),
+  uploadAttachment: (filename: string, data_base64: string) =>
+    req<{ ok: boolean; filename: string; path: string; url: string; size: number }>("POST", "/attachments", { filename, data_base64 }),
+  getCanvas: () => req<{ nodes: any[]; edges: any[] }>("GET", "/canvas"),
+  saveCanvas: (payload: { nodes: any[]; edges: any[] }) =>
+    req<{ ok: boolean; nodes: number; edges: number }>("PUT", "/canvas", payload),
+  getSnippets: () => req<{ css: string }>("GET", "/snippets"),
+  saveSnippets: (css: string) => req<{ ok: boolean; bytes: number }>("PUT", "/snippets", { css }),
 };

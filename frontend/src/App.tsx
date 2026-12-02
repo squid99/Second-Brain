@@ -3,11 +3,13 @@ import { api } from "./api";
 import { useStore } from "./store";
 import type { AIPolicy } from "./types";
 import GraphView from "./components/GraphView";
+import CanvasView from "./components/CanvasView";
 import Editor from "./components/Editor";
 import Sidebar from "./components/Sidebar";
 import RightPanel from "./components/RightPanel";
 import QuickSwitcher from "./components/QuickSwitcher";
 import CommandPalette, { openOrCreateDailyNote } from "./components/CommandPalette";
+import SettingsModal, { applyThemeAndFont, injectCustomCss, type ThemeId } from "./components/SettingsModal";
 import PromptModal from "./components/PromptModal";
 
 type DragTarget = "left" | "right" | "split" | null;
@@ -51,8 +53,9 @@ export default function App() {
   const [dragTarget, setDragTarget] = useState<DragTarget>(null);
   const centerRef = useRef<HTMLElement | null>(null);
 
-  // Quick Capture modal, Gardener runner, User Manual tab, AI Sandbox Policy & Web-only Desktop Download
+  // Quick Capture modal, Settings modal, Gardener runner, User Manual tab, AI Sandbox Policy & Web-only Desktop Download
   const [captureOpen, setCaptureOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [captureText, setCaptureText] = useState("");
   const [gardenerBusy, setGardenerBusy] = useState(false);
   const [manualTab, setManualTab] = useState<ManualTab>("linking");
@@ -63,6 +66,17 @@ export default function App() {
   const [desktopExeReady, setDesktopExeReady] = useState(false);
 
   useEffect(() => {
+    // Restore saved theme, editor font size, and vault CSS snippets on startup
+    const savedTheme = (localStorage.getItem("sb_theme") as ThemeId) || "neural";
+    const savedFont = Number(localStorage.getItem("sb_font_size")) || 14;
+    applyThemeAndFont(savedTheme, savedFont);
+    api
+      .getSnippets()
+      .then((res) => {
+        if (res?.css) injectCustomCss(res.css);
+      })
+      .catch(() => {});
+
     api
       .getSecurity()
       .then((res) => {
@@ -114,6 +128,9 @@ export default function App() {
       } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "u") {
         e.preventDefault();
         window.dispatchEvent(new CustomEvent("vault-git-push"));
+      } else if ((e.ctrlKey || e.metaKey) && e.key === ",") {
+        e.preventDefault();
+        setSettingsOpen((v) => !v);
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "p") {
         e.preventDefault();
         set({ paletteOpen: !useStore.getState().paletteOpen, switcher: false });
@@ -142,6 +159,7 @@ export default function App() {
         if (useStore.getState().switcher) set({ switcher: false });
         if (useStore.getState().paletteOpen) set({ paletteOpen: false });
         if (useStore.getState().helpOpen) set({ helpOpen: false });
+        setSettingsOpen(false);
         setCaptureOpen(false);
       }
     };
@@ -315,13 +333,13 @@ export default function App() {
             <span>+ Capture</span>
           </button>
           <div className="seg-group">
-            {(["graph", "split", "note"] as const).map((v) => (
+            {(["graph", "split", "note", "canvas"] as const).map((v) => (
               <button
                 key={v}
                 className={`seg-btn ${view === v ? "active" : ""}`}
                 onClick={() => setView(v)}
               >
-                {v === "graph" ? "Graph" : v === "split" ? "Split" : "Note"}
+                {v === "graph" ? "Graph" : v === "split" ? "Split" : v === "note" ? "Note" : "Canvas"}
               </button>
             ))}
           </div>
@@ -348,6 +366,13 @@ export default function App() {
               ⬇ App
             </button>
           )}
+          <button
+            className={`btn ${settingsOpen ? "active" : ""}`}
+            onClick={() => setSettingsOpen((v) => !v)}
+            title="Workspace Settings, Themes & CSS Snippets (Ctrl+,)"
+          >
+            ⚙
+          </button>
           <button
             className={`btn ${helpOpen ? "active" : ""}`}
             onClick={() => set({ helpOpen: !helpOpen })}
@@ -379,6 +404,7 @@ export default function App() {
         )}
 
         <main className="center-stage" ref={centerRef}>
+          {view === "canvas" && <CanvasView />}
           {(view === "graph" || view === "split") && (
             <div
               className="pane-graph"
@@ -578,6 +604,7 @@ export default function App() {
           onOpenCapture={() => setCaptureOpen(true)}
         />
       )}
+      {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
       <PromptModal />
 
       {/* Quick Capture Modal */}

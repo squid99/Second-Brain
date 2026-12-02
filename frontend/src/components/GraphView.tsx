@@ -139,7 +139,7 @@ function makeCollisionForce(padding = 28) {
 }
 
 // Physics containment: keeps connected webs lively & springy while preventing orphans or separate webs from drifting to infinity
-function makeGravityForce() {
+function makeGravityForce(orphanStrength = 0.08) {
   let nodes: GraphNode[] = [];
   const force = (alpha: number) => {
     const maxRadius = Math.max(320, 180 + Math.sqrt(Math.max(1, nodes.length)) * 60);
@@ -153,7 +153,7 @@ function makeGravityForce() {
 
       if (isOrphan) {
         // Unlinked dots: gentle centering pull so they orbit cleanly near the graph
-        const k = 0.08 * alpha;
+        const k = orphanStrength * alpha;
         n.vx = (n.vx ?? 0) - n.x * k;
         n.vy = (n.vy ?? 0) - n.y * k;
       } else {
@@ -175,6 +175,30 @@ function makeGravityForce() {
     nodes = ns;
   };
   return force;
+}
+
+interface ColorGroupRule {
+  query: string;
+  color: string;
+}
+
+function matchColorGroup(n: GraphNode, groups: ColorGroupRule[]): string | null {
+  for (const g of groups) {
+    const q = g.query.trim().toLowerCase();
+    if (!q) continue;
+    if (q.startsWith("#")) {
+      const t = q.slice(1);
+      if ((n.tags ?? []).some((x) => x.toLowerCase() === t || x.toLowerCase().startsWith(t + "/"))) {
+        return g.color;
+      }
+    } else if (q.startsWith("folder:") || q.startsWith("path:")) {
+      const f = q.slice(q.indexOf(":") + 1);
+      if ((n.folder || "").toLowerCase().includes(f)) return g.color;
+    } else if (n.title.toLowerCase().includes(q)) {
+      return g.color;
+    }
+  }
+  return null;
 }
 
 // Shortest undirected path between startId and goalId
@@ -232,6 +256,23 @@ export default function GraphView() {
   const [localDepth, setLocalDepth] = useState<0 | 1 | 2 | 3>(0);
   const [showClusters, setShowClusters] = useState(true);
   const [radarCollapsed, setRadarCollapsed] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [physics, setPhysics] = useState({
+    charge: -245,
+    linkDistance: 95,
+    orphanGravity: 0.08,
+    collisionPadding: 26,
+  });
+  const [colorGroups, setColorGroups] = useState<ColorGroupRule[]>(() => {
+    try {
+      const raw = localStorage.getItem("sb_graph_groups");
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [groupQueryDraft, setGroupQueryDraft] = useState("");
+  const [groupColorDraft, setGroupColorDraft] = useState("#f472b6");
   const isCompact = size.width < 560;
 
   // Auto-collapse AI Presence Radar when the graph pane narrows (e.g., Split view) so it never occludes Time-Travel/legend
@@ -372,7 +413,7 @@ export default function GraphView() {
     if (!fg) return;
     const charge = fg.d3Force("charge") as any;
     if (charge && typeof charge.strength === "function") {
-      charge.strength(-245);
+      charge.strength(physics.charge);
       if (typeof charge.distanceMax === "function") charge.distanceMax(340);
     }
     const link = fg.d3Force("link") as any;
@@ -380,13 +421,13 @@ export default function GraphView() {
       link.distance((l: any) => {
         const s = l.source as GraphNode;
         const t = l.target as GraphNode;
-        return s?.ghost || t?.ghost ? 72 : 95;
+        return s?.ghost || t?.ghost ? Math.round(physics.linkDistance * 0.75) : physics.linkDistance;
       });
     }
-    fg.d3Force("collide", makeCollisionForce(26) as any);
-    fg.d3Force("gravity", makeGravityForce() as any);
+    fg.d3Force("collide", makeCollisionForce(physics.collisionPadding) as any);
+    fg.d3Force("gravity", makeGravityForce(physics.orphanGravity) as any);
     fg.d3ReheatSimulation();
-  }, [graphVersion, localDepth]);
+  }, [graphVersion, localDepth, physics]);
 
   // Build filtered graphData keeping exact same node objects so force positions persist
   const { graphData, neighbors, hopMap } = useMemo(() => {
@@ -852,6 +893,7 @@ export default function GraphView() {
       }
 
       // 5. Node core
+      const customColor = !n.ghost ? matchColorGroup(n, colorGroups) : null;
       if (n.ghost) {
         ctx.fillStyle = "rgba(15, 23, 42, 0.55)";
         ctx.beginPath();
@@ -865,6 +907,16 @@ export default function GraphView() {
         ctx.arc(x, y, r, 0, Math.PI * 2);
         ctx.stroke();
         ctx.setLineDash([]);
+      } else if (customColor) {
+        ctx.fillStyle = customColor;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 0.9 / Math.sqrt(globalScale);
+        ctx.beginPath();
+        ctx.arc(x, y, r + 1.3, 0, Math.PI * 2);
+        ctx.stroke();
       } else if (n.author === "ai") {
         // LOD scaling: skip expensive multi-stop radial gradients when zoomed far out
         if (globalScale >= 0.45) {
@@ -1334,8 +1386,127 @@ export default function GraphView() {
           >
             📷
           </button>
+          <button
+            className={`btn ${settingsOpen ? "cyan active" : ""}`}
+            onClick={() => setSettingsOpen((v) => !v)}
+            title="Graph Physics & Color Groups"
+          >
+            ⚙
+          </button>
         </div>
       </div>
+
+      {/* Graph Physics Sliders & Custom Color Groups Popover */}
+      {settingsOpen && (
+        <div className="graph-settings-popover" onClick={(e) => e.stopPropagation()}>
+          <div className="graph-settings-head">
+            <span>⚙ Graph Settings</span>
+            <button
+              className="btn"
+              style={{ padding: "1px 6px", fontSize: 10.5 }}
+              onClick={() =>
+                setPhysics({ charge: -245, linkDistance: 95, orphanGravity: 0.08, collisionPadding: 26 })
+              }
+            >
+              Reset
+            </button>
+          </div>
+          <div className="graph-slider-row">
+            <span>Repel ({Math.abs(physics.charge)})</span>
+            <input
+              type="range"
+              min={80}
+              max={450}
+              value={Math.abs(physics.charge)}
+              onChange={(e) => setPhysics((p) => ({ ...p, charge: -Number(e.target.value) }))}
+            />
+          </div>
+          <div className="graph-slider-row">
+            <span>Link Dist ({physics.linkDistance})</span>
+            <input
+              type="range"
+              min={45}
+              max={180}
+              value={physics.linkDistance}
+              onChange={(e) => setPhysics((p) => ({ ...p, linkDistance: Number(e.target.value) }))}
+            />
+          </div>
+          <div className="graph-slider-row">
+            <span>Orphan Pull ({Math.round(physics.orphanGravity * 100)}%)</span>
+            <input
+              type="range"
+              min={2}
+              max={18}
+              value={Math.round(physics.orphanGravity * 100)}
+              onChange={(e) =>
+                setPhysics((p) => ({ ...p, orphanGravity: Number(e.target.value) / 100 }))
+              }
+            />
+          </div>
+          <div className="graph-slider-row">
+            <span>Spacing ({physics.collisionPadding})</span>
+            <input
+              type="range"
+              min={12}
+              max={48}
+              value={physics.collisionPadding}
+              onChange={(e) =>
+                setPhysics((p) => ({ ...p, collisionPadding: Number(e.target.value) }))
+              }
+            />
+          </div>
+
+          <div className="graph-settings-head" style={{ marginTop: 10 }}>
+            <span>🎨 Color Groups</span>
+          </div>
+          {colorGroups.map((g, idx) => (
+            <div key={idx} className="color-group-row">
+              <span className="color-swatch" style={{ background: g.color }} />
+              <span style={{ flex: 1, fontFamily: "var(--font-mono)", fontSize: 11 }}>{g.query}</span>
+              <button
+                className="btn"
+                style={{ padding: "0 5px", fontSize: 10.5 }}
+                onClick={() => {
+                  const next = colorGroups.filter((_, i) => i !== idx);
+                  setColorGroups(next);
+                  localStorage.setItem("sb_graph_groups", JSON.stringify(next));
+                }}
+              >
+                ×
+              </button>
+            </div>
+          ))}
+          <div style={{ display: "flex", gap: 4, marginTop: 6 }}>
+            <input
+              className="prop-inline-input"
+              style={{ flex: 1, minWidth: 0 }}
+              placeholder="#tag or folder:Projects"
+              value={groupQueryDraft}
+              onChange={(e) => setGroupQueryDraft(e.target.value)}
+            />
+            <input
+              type="color"
+              value={groupColorDraft}
+              onChange={(e) => setGroupColorDraft(e.target.value)}
+              style={{ width: 26, height: 24, border: "none", background: "transparent", cursor: "pointer" }}
+            />
+            <button
+              className="btn cyan"
+              style={{ padding: "2px 7px", fontSize: 11 }}
+              onClick={() => {
+                const q = groupQueryDraft.trim();
+                if (!q) return;
+                const next = [...colorGroups, { query: q, color: groupColorDraft }];
+                setColorGroups(next);
+                localStorage.setItem("sb_graph_groups", JSON.stringify(next));
+                setGroupQueryDraft("");
+              }}
+            >
+              +
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Empty-Vault Welcome State */}
       {conn === "live" && graph.nodes.length === 0 && (

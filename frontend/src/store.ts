@@ -15,7 +15,7 @@ export function animate(id: string, patch: Partial<NodeAnim>) {
   nodeAnims.set(id, { ...(nodeAnims.get(id) ?? {}), ...patch });
 }
 
-export type View = "graph" | "split" | "note";
+export type View = "graph" | "split" | "note" | "canvas";
 export interface Filters { orphans: boolean; ghosts: boolean; author: "all" | Who; tag: string | null }
 
 export interface AgentPresence {

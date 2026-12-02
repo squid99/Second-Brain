@@ -130,6 +130,15 @@ export default function Editor({
   );
   const [rawYaml, setRawYaml] = useState(false);
   const [propsOpen, setPropsOpen] = useState(false);
+  const [outlineOpen, setOutlineOpen] = useState(false);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const [replaceQuery, setReplaceQuery] = useState("");
+  const [matchCursor, setMatchCursor] = useState(0);
+  const [propKeyDraft, setPropKeyDraft] = useState("");
+  const [propTypeDraft, setPropTypeDraft] = useState<"text" | "number" | "checkbox" | "list">("text");
+  const [propValDraft, setPropValDraft] = useState("");
+  const cmViewRef = useRef<EditorView | null>(null);
 
   // Version History drawer & diff inspection
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -339,6 +348,123 @@ export default function Editor({
     notify("⬇ Exported Markdown", `${safeName}.md`, "success");
   };
 
+  const handleExportPdf = () => {
+    if (mode === "edit") {
+      setMode("preview");
+      window.setTimeout(() => window.print(), 250);
+    } else {
+      window.print();
+    }
+  };
+
+  const handleUploadFiles = useCallback(
+    async (files: FileList | File[]) => {
+      const list = Array.from(files).filter((f) =>
+        /\.(png|jpe?g|gif|webp|svg|pdf|mp3|wav|mp4)$/i.test(f.name) ||
+        f.type.startsWith("image/") ||
+        f.type === "application/pdf"
+      );
+      if (list.length === 0) return;
+      for (const file of list) {
+        try {
+          const dataUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result || ""));
+            reader.onerror = () => reject(new Error("Could not read file"));
+            reader.readAsDataURL(file);
+          });
+          const ext = file.name.includes(".") ? "" : `.${(file.type.split("/")[1] || "png").replace("jpeg", "jpg")}`;
+          const fname = file.name || `paste${ext}`;
+          const uploaded = await api.uploadAttachment(fname, dataUrl);
+          const snippet = `![[${uploaded.filename}]]\n`;
+          const view = cmViewRef.current;
+          if (view) {
+            const pos = view.state.selection.main.head;
+            view.dispatch({ changes: { from: pos, to: pos, insert: snippet } });
+          } else {
+            const nextFull = content + (content.endsWith("\n") ? "" : "\n") + snippet;
+            setContent(nextFull);
+            performSave(nextFull, baseHashRef.current);
+          }
+          notify("📎 Attached file", `![[${uploaded.filename}]]`, "success");
+        } catch (e: any) {
+          notify("Attachment upload failed", e?.data?.detail || e?.message || "Error", "warn");
+        }
+      }
+    },
+    [content, performSave, notify]
+  );
+
+  const headings = useMemo(() => {
+    const out: { level: number; text: string; lineIndex: number; slug: string }[] = [];
+    const lines = mdBody.split(/\r?\n/);
+    let inFence = false;
+    lines.forEach((ln, idx) => {
+      if (ln.trim().startsWith("```")) {
+        inFence = !inFence;
+        return;
+      }
+      if (inFence) return;
+      const m = ln.match(/^(#{1,4})\s+(.+?)\s*$/);
+      if (m) {
+        const text = m[2].replace(/#+\s*$/, "").trim();
+        out.push({
+          level: m[1].length,
+          text,
+          lineIndex: idx + 1,
+          slug: text.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+        });
+      }
+    });
+    return out;
+  }, [mdBody]);
+
+  const jumpToHeading = (h: { lineIndex: number; slug: string }) => {
+    const view = cmViewRef.current;
+    if (view) {
+      const offsetLines = rawYaml ? yamlHead.split(/\r?\n/).length - 1 : 0;
+      const targetLineNo = Math.min(view.state.doc.lines, Math.max(1, h.lineIndex + offsetLines));
+      const line = view.state.doc.line(targetLineNo);
+      view.dispatch({
+        selection: { anchor: line.from },
+        effects: EditorView.scrollIntoView(line.from, { y: "start" }),
+      });
+      view.focus();
+    }
+    const el = document.getElementById(h.slug);
+    if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  const handleSetProperty = async (key: string, val: unknown) => {
+    if (!note || !key.trim()) return;
+    try {
+      const updated = await api.patchFrontmatter(note.id, { [key.trim()]: val });
+      setNote(updated);
+      setContent(updated.content);
+      setBaseHash(updated.hash);
+      await refreshMeta();
+      notify("⚙ Updated Property", `${key.trim()} saved`, "success");
+    } catch (e: any) {
+      notify("Property update failed", e?.message || "Error", "warn");
+    }
+  };
+
+  const handleAddProperty = async () => {
+    const k = propKeyDraft.trim();
+    if (!k) return;
+    let parsed: unknown = propValDraft;
+    if (propTypeDraft === "number") parsed = Number(propValDraft) || 0;
+    else if (propTypeDraft === "checkbox") parsed = propValDraft.toLowerCase() !== "false";
+    else if (propTypeDraft === "list")
+      parsed = propValDraft
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+    await handleSetProperty(k, parsed);
+    setPropKeyDraft("");
+    setPropValDraft("");
+  };
+
   const handleDelete = () => {
     if (!note) return;
     openDialog({
@@ -427,7 +553,48 @@ export default function Editor({
     }
   };
 
-  const wikilinkAutocomplete = useCallback((ctx: CompletionContext) => {
+  const wikilinkAutocomplete = useCallback(async (ctx: CompletionContext) => {
+    // Support heading-link autocomplete: [[Note#Heading]] or [[#Heading]]
+    const headingMatch = ctx.matchBefore(/\[\[([^\[\]|#]*)#([^\[\]|]*)$/);
+    if (headingMatch) {
+      const noteRef = headingMatch.text.slice(2, headingMatch.text.indexOf("#")).trim();
+      const hQuery = headingMatch.text.slice(headingMatch.text.indexOf("#") + 1).toLowerCase();
+      let sourceBody = mdBody;
+      if (noteRef) {
+        try {
+          const res = await api.resolve(noteRef);
+          if (res.id) {
+            const targetNote = await api.note(res.id, false);
+            sourceBody = targetNote.body;
+          } else {
+            return null;
+          }
+        } catch {
+          return null;
+        }
+      }
+      const opts: { label: string; detail?: string; apply: string }[] = [];
+      for (const ln of sourceBody.split(/\r?\n/)) {
+        const m = ln.match(/^(#{1,4})\s+(.+?)\s*$/);
+        if (m) {
+          const hText = m[2].trim();
+          if (!hQuery || hText.toLowerCase().includes(hQuery)) {
+            opts.push({
+              label: `#${hText}`,
+              detail: `H${m[1].length}`,
+              apply: `${hText}]]`,
+            });
+          }
+        }
+      }
+      if (opts.length === 0) return null;
+      return {
+        from: headingMatch.from + headingMatch.text.indexOf("#") + 1,
+        options: opts.slice(0, 25),
+        filter: false,
+      };
+    }
+
     const before = ctx.matchBefore(/\[\[[^\[\]|#]*$/);
     if (!before) return null;
     const query = before.text.slice(2).toLowerCase();
@@ -456,7 +623,7 @@ export default function Editor({
       options: options.slice(0, 25),
       filter: false,
     };
-  }, []);
+  }, [mdBody]);
 
   const tagAndSlashAutocomplete = useCallback((ctx: CompletionContext) => {
     const tagMatch = ctx.matchBefore(/(?:^|\s)#([A-Za-z0-9_\-/]*)$/);
@@ -498,6 +665,11 @@ export default function Editor({
           label: "/math",
           detail: "LaTeX / KaTeX math block",
           apply: "$$\nE = mc^2\n$$",
+        },
+        {
+          label: "/query",
+          detail: "Dataview live vault query table",
+          apply: "```query\nsort:updated limit:15\n```",
         },
         {
           label: "/table",
@@ -556,6 +728,54 @@ export default function Editor({
     [clickHandler, wikilinkAutocomplete, tagAndSlashAutocomplete]
   );
 
+  const findMatches = useMemo(() => {
+    const q = findQuery;
+    if (!q) return [] as { from: number; to: number }[];
+    const lowerText = editorValue.toLowerCase();
+    const lowerQ = q.toLowerCase();
+    const out: { from: number; to: number }[] = [];
+    let idx = 0;
+    while (idx < lowerText.length) {
+      const hit = lowerText.indexOf(lowerQ, idx);
+      if (hit === -1) break;
+      out.push({ from: hit, to: hit + q.length });
+      idx = hit + Math.max(1, q.length);
+    }
+    return out;
+  }, [editorValue, findQuery]);
+
+  const jumpToMatch = useCallback(
+    (index: number) => {
+      if (findMatches.length === 0) return;
+      const wrapped = ((index % findMatches.length) + findMatches.length) % findMatches.length;
+      setMatchCursor(wrapped);
+      const m = findMatches[wrapped];
+      const view = cmViewRef.current;
+      if (view) {
+        view.dispatch({
+          selection: { anchor: m.from, head: m.to },
+          effects: EditorView.scrollIntoView(m.from, { y: "center" }),
+        });
+      }
+    },
+    [findMatches]
+  );
+
+  const handleReplaceOne = () => {
+    if (findMatches.length === 0) return;
+    const m = findMatches[Math.min(matchCursor, findMatches.length - 1)];
+    const nextEditor = editorValue.slice(0, m.from) + replaceQuery + editorValue.slice(m.to);
+    onChange(nextEditor);
+  };
+
+  const handleReplaceAll = () => {
+    if (!findQuery || findMatches.length === 0) return;
+    const escaped = findQuery.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const nextEditor = editorValue.replace(new RegExp(escaped, "gi"), replaceQuery);
+    onChange(nextEditor);
+    notify("Replaced matches", `Replaced ${findMatches.length} occurrences`, "success");
+  };
+
   if (!note) {
     return (
       <div style={{ padding: 20, color: "var(--text-dim)" }}>
@@ -573,7 +793,17 @@ export default function Editor({
   const isBookmarked = bookmarks.includes(note.id);
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
+    <div
+      style={{ display: "flex", flexDirection: "column", height: "100%" }}
+      onKeyDown={(e) => {
+        if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === "f" || e.key.toLowerCase() === "h")) {
+          e.preventDefault();
+          setFindOpen(true);
+        } else if (e.key === "Escape" && findOpen) {
+          setFindOpen(false);
+        }
+      }}
+    >
       <div className="editor-header">
         {/* Row 1: Title + Compact Action Toolbar (never clips even in narrow Split view) */}
         <div className="editor-header-row">
@@ -671,6 +901,30 @@ export default function Editor({
               title="Export note as Markdown (.md)"
             >
               ⬇
+            </button>
+            <button
+              className="btn"
+              style={{ padding: "2px 7px", fontSize: 11 }}
+              onClick={handleExportPdf}
+              title="Print / Export note as PDF"
+            >
+              🖨
+            </button>
+            <button
+              className={`btn ${findOpen ? "active" : ""}`}
+              style={{ padding: "2px 7px", fontSize: 11 }}
+              onClick={() => setFindOpen((v) => !v)}
+              title="Find & Replace in Note (Ctrl+F / Ctrl+H)"
+            >
+              ⌕
+            </button>
+            <button
+              className={`btn ${outlineOpen ? "active" : ""}`}
+              style={{ padding: "2px 7px", fontSize: 11 }}
+              onClick={() => setOutlineOpen((v) => !v)}
+              title="Document Outline (Table of Contents)"
+            >
+              ≡
             </button>
             <button
               className={`btn ${propsOpen ? "active" : ""}`}
@@ -842,6 +1096,68 @@ export default function Editor({
         </div>
       )}
 
+      {findOpen && (
+        <div className="find-bar">
+          <input
+            className="prop-inline-input"
+            style={{ width: 145 }}
+            autoFocus
+            placeholder="Find in note…"
+            value={findQuery}
+            onChange={(e) => {
+              setFindQuery(e.target.value);
+              setMatchCursor(0);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                jumpToMatch(e.shiftKey ? matchCursor - 1 : matchCursor + 1);
+              }
+            }}
+          />
+          <span style={{ fontSize: 11, fontFamily: "var(--font-mono)", color: "var(--text-faint)", minWidth: 38 }}>
+            {findMatches.length > 0 ? `${Math.min(matchCursor + 1, findMatches.length)}/${findMatches.length}` : "0/0"}
+          </span>
+          <button className="btn" style={{ padding: "1px 6px", fontSize: 11 }} onClick={() => jumpToMatch(matchCursor - 1)} title="Previous match">↑</button>
+          <button className="btn" style={{ padding: "1px 6px", fontSize: 11 }} onClick={() => jumpToMatch(matchCursor + 1)} title="Next match">↓</button>
+          <input
+            className="prop-inline-input"
+            style={{ width: 125 }}
+            placeholder="Replace with…"
+            value={replaceQuery}
+            onChange={(e) => setReplaceQuery(e.target.value)}
+          />
+          <button className="btn" style={{ padding: "1px 7px", fontSize: 11 }} onClick={handleReplaceOne}>Replace</button>
+          <button className="btn cyan" style={{ padding: "1px 7px", fontSize: 11 }} onClick={handleReplaceAll}>All</button>
+          <button className="btn" style={{ padding: "1px 6px", fontSize: 11, marginLeft: "auto" }} onClick={() => setFindOpen(false)}>✕</button>
+        </div>
+      )}
+
+      {outlineOpen && (
+        <div className="outline-drawer">
+          <div className="outline-title">Document Outline ({headings.length})</div>
+          {headings.length === 0 ? (
+            <div style={{ fontSize: 11.5, color: "var(--text-faint)" }}>
+              No headings yet — add <code>## Section</code> to build an outline.
+            </div>
+          ) : (
+            <div className="outline-list">
+              {headings.map((h, idx) => (
+                <div
+                  key={`${h.slug}-${idx}`}
+                  className="outline-item"
+                  style={{ paddingLeft: 6 + (h.level - 1) * 14 }}
+                  onClick={() => jumpToHeading(h)}
+                >
+                  <span className="outline-lvl">H{h.level}</span>
+                  <span>{h.text}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {propsOpen && (
         <div className="props-drawer">
           <div className="props-grid">
@@ -874,6 +1190,102 @@ export default function Editor({
               ) : (
                 <span style={{ color: "var(--text-faint)" }}>none</span>
               )}
+            </span>
+
+            {Object.entries(note.frontmatter ?? {})
+              .filter(
+                ([k]) =>
+                  ![
+                    "title",
+                    "tags",
+                    "aliases",
+                    "ai_links",
+                    "author",
+                    "agent",
+                    "last_editor",
+                    "created",
+                    "updated",
+                    "protected",
+                    "private",
+                  ].includes(k)
+              )
+              .map(([k, v]) => (
+                <div key={k} style={{ display: "contents" }}>
+                  <span className="props-key">{k}</span>
+                  <span className="props-val" style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    {typeof v === "boolean" ? (
+                      <input
+                        type="checkbox"
+                        checked={v}
+                        style={{ accentColor: "var(--cyan)" }}
+                        onChange={(e) => handleSetProperty(k, e.target.checked)}
+                      />
+                    ) : (
+                      <input
+                        className="prop-inline-input"
+                        defaultValue={Array.isArray(v) ? v.join(", ") : String(v ?? "")}
+                        onBlur={(e) => {
+                          const raw = e.target.value;
+                          const nextVal = Array.isArray(v)
+                            ? raw.split(",").map((s) => s.trim()).filter(Boolean)
+                            : typeof v === "number"
+                            ? Number(raw) || 0
+                            : raw;
+                          if (JSON.stringify(nextVal) !== JSON.stringify(v)) {
+                            handleSetProperty(k, nextVal);
+                          }
+                        }}
+                      />
+                    )}
+                    <button
+                      className="btn"
+                      style={{ padding: "0 5px", fontSize: 10.5 }}
+                      onClick={() => handleSetProperty(k, null)}
+                      title={`Remove property '${k}'`}
+                    >
+                      ×
+                    </button>
+                  </span>
+                </div>
+              ))}
+
+            <span className="props-key">+ property</span>
+            <span className="props-val" style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
+              <input
+                className="prop-inline-input"
+                style={{ width: 95 }}
+                placeholder="key (e.g. status)"
+                value={propKeyDraft}
+                onChange={(e) => setPropKeyDraft(e.target.value)}
+              />
+              <select
+                className="prop-inline-input"
+                style={{ width: 78 }}
+                value={propTypeDraft}
+                onChange={(e) => setPropTypeDraft(e.target.value as any)}
+              >
+                <option value="text">text</option>
+                <option value="number">number</option>
+                <option value="checkbox">check</option>
+                <option value="list">list</option>
+              </select>
+              <input
+                className="prop-inline-input"
+                style={{ flex: 1, minWidth: 90 }}
+                placeholder={propTypeDraft === "list" ? "a, b, c" : "value"}
+                value={propValDraft}
+                onChange={(e) => setPropValDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void handleAddProperty();
+                }}
+              />
+              <button
+                className="btn cyan"
+                style={{ padding: "2px 8px", fontSize: 11 }}
+                onClick={() => void handleAddProperty()}
+              >
+                Add
+              </button>
             </span>
 
             <span className="props-key">editor mode</span>
@@ -957,12 +1369,32 @@ export default function Editor({
 
       <div className="editor-body">
         {(mode === "edit" || mode === "split") && (
-          <div className="cm-pane">
+          <div
+            className="cm-pane"
+            onPaste={(e) => {
+              if (e.clipboardData?.files && e.clipboardData.files.length > 0) {
+                e.preventDefault();
+                void handleUploadFiles(e.clipboardData.files);
+              }
+            }}
+            onDragOver={(e) => {
+              if (e.dataTransfer?.types?.includes("Files")) e.preventDefault();
+            }}
+            onDrop={(e) => {
+              if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
+                e.preventDefault();
+                void handleUploadFiles(e.dataTransfer.files);
+              }
+            }}
+          >
             <CodeMirror
               value={editorValue}
               height="100%"
               theme="dark"
               extensions={extensions}
+              onCreateEditor={(view) => {
+                cmViewRef.current = view;
+              }}
               onChange={onChange}
               basicSetup={{
                 lineNumbers: true,

@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import datetime
 import logging
+import mimetypes
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -90,6 +93,20 @@ class RevertRequest(BaseModel):
 
 class LayoutPayload(BaseModel):
     positions: dict[str, dict[str, Any] | None] = Field(default_factory=dict)
+
+
+class AttachmentUpload(BaseModel):
+    filename: str
+    data_base64: str
+
+
+class CanvasPayload(BaseModel):
+    nodes: list[dict[str, Any]] = Field(default_factory=list)
+    edges: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class SnippetsPayload(BaseModel):
+    css: str = ""
 
 
 class SecurityPolicyPayload(BaseModel):
@@ -619,6 +636,97 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise ValueError(err_msg.splitlines()[-1] if err_msg else "git push failed")
         summary = "Committed & pushed vault changes" if committed else "Vault pushed (everything up to date)"
         return {"ok": True, "committed": committed, "summary": summary, "branch": st.get("branch", "")}
+
+    # ---------- attachments (images / PDFs stored in vault/attachments/) ----------
+    _ALLOWED_ATTACH_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".pdf", ".mp3", ".wav", ".mp4"}
+
+    @app.post("/api/attachments")
+    def upload_attachment(body: AttachmentUpload, c: Ctx = Depends(ctx)):
+        if c.actor.kind == "ai":
+            raise Forbidden("AI agents cannot upload binary attachments.")
+        raw_name = Path(body.filename or "paste.png").name
+        stem = re.sub(r"[^A-Za-z0-9._-]+", "-", Path(raw_name).stem).strip("-.") or "attachment"
+        ext = Path(raw_name).suffix.lower() or ".png"
+        if ext not in _ALLOWED_ATTACH_EXT:
+            raise ValueError(f"Unsupported attachment type: {ext}")
+        b64 = body.data_base64
+        if "," in b64:
+            b64 = b64.split(",", 1)[1]
+        data = base64.b64decode(b64)
+        if len(data) > 25 * 1024 * 1024:
+            raise ValueError("Attachment exceeds 25 MB limit.")
+        attach_dir = s.vault / "attachments"
+        attach_dir.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        fname = f"{stem}-{stamp}{ext}" if (attach_dir / f"{stem}{ext}").exists() else f"{stem}{ext}"
+        target = (attach_dir / fname).resolve()
+        if attach_dir.resolve() not in target.parents:
+            raise ValueError("Invalid attachment path.")
+        target.write_bytes(data)
+        return {
+            "ok": True,
+            "filename": fname,
+            "path": f"attachments/{fname}",
+            "url": f"/api/attachments/{fname}",
+            "size": len(data),
+        }
+
+    @app.get("/api/attachments/{filename:path}")
+    def get_attachment(filename: str):
+        attach_dir = (s.vault / "attachments").resolve()
+        clean = filename.removeprefix("attachments/").lstrip("/")
+        target = (attach_dir / clean).resolve()
+        if attach_dir not in target.parents or not target.is_file():
+            # Fallback: allow image stored anywhere inside vault (still strictly inside s.vault)
+            alt = (s.vault / filename).resolve()
+            if s.vault.resolve() in alt.parents and alt.is_file():
+                target = alt
+            else:
+                return JSONResponse({"detail": "attachment not found"}, 404)
+        media_type, _ = mimetypes.guess_type(str(target))
+        return FileResponse(target, media_type=media_type or "application/octet-stream")
+
+    # ---------- spatial JSON Canvas whiteboard (vault/.brain/canvas.json) ----------
+    @app.get("/api/canvas")
+    def get_canvas():
+        import json as _json
+        p = s.vault / ".brain" / "canvas.json"
+        if p.exists():
+            try:
+                data = _json.loads(p.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    return {"nodes": data.get("nodes", []), "edges": data.get("edges", [])}
+            except (OSError, ValueError):
+                pass
+        return {"nodes": [], "edges": []}
+
+    @app.put("/api/canvas")
+    def save_canvas(body: CanvasPayload):
+        import json as _json
+        p = s.vault / ".brain" / "canvas.json"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(_json.dumps({"nodes": body.nodes, "edges": body.edges}, indent=2), encoding="utf-8")
+        return {"ok": True, "nodes": len(body.nodes), "edges": len(body.edges)}
+
+    # ---------- custom CSS snippets (vault/.brain/snippets.css) ----------
+    @app.get("/api/snippets")
+    def get_snippets():
+        p = s.vault / ".brain" / "snippets.css"
+        if p.exists():
+            try:
+                return {"css": p.read_text(encoding="utf-8")}
+            except OSError:
+                pass
+        return {"css": ""}
+
+    @app.put("/api/snippets")
+    def save_snippets(body: SnippetsPayload, c: Ctx = Depends(ctx)):
+        if c.actor.kind == "ai":
+            raise Forbidden("AI agents cannot edit custom CSS snippets.")
+        p = s.vault / ".brain" / "snippets.css"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(body.css[:100_000], encoding="utf-8")
+        return {"ok": True, "bytes": len(body.css)}
 
     @app.post("/api/telemetry")
     def telemetry(body: Telemetry, c: Ctx = Depends(ctx)):

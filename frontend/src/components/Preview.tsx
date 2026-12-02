@@ -88,6 +88,223 @@ function MermaidBlock({ code }: { code: string }) {
   );
 }
 
+// Live Dataview / Bases Query Table Block (```query or ```dataview)
+function DataviewQueryBlock({ query }: { query: string }) {
+  const notes = useStore((s) => s.notes);
+  const open = useStore((s) => s.open);
+
+  const { rows, summary } = useMemo(() => {
+    const tokens = query
+      .split(/\s+/)
+      .map((t) => t.trim())
+      .filter(Boolean);
+    let tagFilter = "";
+    let folderFilter = "";
+    let authorFilter = "";
+    let textFilter = "";
+    let sortBy: "updated" | "title" | "words" = "updated";
+    let limit = 25;
+
+    for (const tok of tokens) {
+      const low = tok.toLowerCase();
+      if (low.startsWith("tag:")) tagFilter = low.slice(4).replace(/^#/, "");
+      else if (low.startsWith("#")) tagFilter = low.slice(1);
+      else if (low.startsWith("folder:") || low.startsWith("from:"))
+        folderFilter = low.slice(low.indexOf(":") + 1).replace(/^["']|["']$/g, "");
+      else if (low.startsWith("author:")) authorFilter = low.slice(7);
+      else if (low.startsWith("sort:")) {
+        const v = low.slice(5);
+        if (v === "title" || v === "words" || v === "updated") sortBy = v;
+      } else if (low.startsWith("limit:")) {
+        const n = parseInt(low.slice(6), 10);
+        if (!Number.isNaN(n) && n > 0) limit = Math.min(100, n);
+      } else if (!["table", "list", "where", "from", "and"].includes(low)) {
+        textFilter = textFilter ? `${textFilter} ${low}` : low;
+      }
+    }
+
+    let matched = notes.filter((n) => {
+      if (tagFilter) {
+        const ok = (n.tags ?? []).some(
+          (t) => t.toLowerCase() === tagFilter || t.toLowerCase().startsWith(tagFilter + "/")
+        );
+        if (!ok) return false;
+      }
+      if (folderFilter && !(n.folder || "").toLowerCase().includes(folderFilter)) return false;
+      if (authorFilter && n.author.toLowerCase() !== authorFilter) return false;
+      if (textFilter && !n.title.toLowerCase().includes(textFilter)) return false;
+      return true;
+    });
+
+    matched = [...matched].sort((a, b) => {
+      if (sortBy === "title") return a.title.localeCompare(b.title);
+      if (sortBy === "words") return (b.word_count || 0) - (a.word_count || 0);
+      return new Date(b.updated || 0).getTime() - new Date(a.updated || 0).getTime();
+    });
+
+    const filtersUsed = [
+      tagFilter && `#${tagFilter}`,
+      folderFilter && `folder:${folderFilter}`,
+      authorFilter && `author:${authorFilter}`,
+      textFilter && `"${textFilter}"`,
+    ].filter(Boolean);
+
+    return {
+      rows: matched.slice(0, limit),
+      summary: filtersUsed.length > 0 ? filtersUsed.join(" · ") : "all notes",
+    };
+  }, [query, notes]);
+
+  return (
+    <div className="dataview-box">
+      <div className="dataview-header">
+        <span>⊞ Live Query · {summary}</span>
+        <span>{rows.length} results</span>
+      </div>
+      {rows.length === 0 ? (
+        <div style={{ padding: "8px 10px", fontSize: 12, color: "var(--text-faint)" }}>
+          No notes match this query.
+        </div>
+      ) : (
+        <table className="dataview-table">
+          <thead>
+            <tr>
+              <th>Note</th>
+              <th>Folder</th>
+              <th>Author</th>
+              <th>Tags</th>
+              <th style={{ textAlign: "right" }}>Words</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((n) => (
+              <tr key={n.id} onClick={() => open(n.id, true)}>
+                <td className="dataview-title">{n.title}</td>
+                <td style={{ color: "var(--text-dim)" }}>{n.folder || "root"}</td>
+                <td>
+                  <span className={`badge ${n.author}`} style={{ fontSize: 10 }}>
+                    {n.author}
+                  </span>
+                </td>
+                <td>
+                  {(n.tags ?? []).slice(0, 3).map((t) => (
+                    <span key={t} className="badge tag" style={{ fontSize: 9.5, marginRight: 3 }}>
+                      #{t}
+                    </span>
+                  ))}
+                </td>
+                <td style={{ textAlign: "right", fontFamily: "var(--font-mono)", fontSize: 11 }}>
+                  {n.word_count}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
+// Hover [[Wikilink]] Page Preview Popover (cached)
+const hoverPreviewCache = new Map<string, { title: string; folder: string; author: string; excerpt: string }>();
+
+function WikilinkWithHover({
+  href,
+  target,
+  exists,
+  children,
+}: {
+  href: string;
+  target: string;
+  exists: boolean;
+  children: React.ReactNode;
+}) {
+  const open = useStore((s) => s.open);
+  const [card, setCard] = useState<{ title: string; folder: string; author: string; excerpt: string } | null>(null);
+  const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+  const [timerId, setTimerId] = useState<number | null>(null);
+
+  const handleEnter = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (!exists) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = Math.max(12, Math.min(rect.left, window.innerWidth - 330));
+    const y = rect.bottom + 8 + 150 > window.innerHeight ? Math.max(12, rect.top - 150) : rect.bottom + 8;
+    const tid = window.setTimeout(async () => {
+      setPos({ x, y });
+      const key = target.toLowerCase();
+      if (hoverPreviewCache.has(key)) {
+        setCard(hoverPreviewCache.get(key)!);
+        return;
+      }
+      try {
+        const res = await api.resolve(target);
+        if (!res.id) return;
+        const n = await api.note(res.id, false);
+        const info = {
+          title: n.title,
+          folder: n.folder || "root",
+          author: n.author,
+          excerpt: n.body.replace(/\s+/g, " ").trim().slice(0, 260),
+        };
+        hoverPreviewCache.set(key, info);
+        setCard(info);
+      } catch {
+        // ignore
+      }
+    }, 320);
+    setTimerId(tid);
+  };
+
+  const handleLeave = () => {
+    if (timerId) window.clearTimeout(timerId);
+    setTimerId(null);
+    setCard(null);
+    setPos(null);
+  };
+
+  return (
+    <>
+      <a
+        href={href}
+        className={`wikilink-a ${exists ? "" : "ghost"}`}
+        title={exists ? `Open ${target}` : `Create ${target}`}
+        onMouseEnter={handleEnter}
+        onMouseLeave={handleLeave}
+        onClick={async (e) => {
+          e.preventDefault();
+          handleLeave();
+          const res = await api.resolve(target);
+          if (res.id) {
+            open(res.id, true);
+          } else {
+            const created = await api.create(target);
+            open(created.id, true);
+          }
+        }}
+      >
+        {children}
+      </a>
+      {card && pos && (
+        <div className="hover-preview-card" style={{ left: pos.x, top: pos.y }}>
+          <div className="hover-preview-head">
+            <strong>{card.title}</strong>
+            <span className={`badge ${card.author}`} style={{ fontSize: 9.5 }}>
+              {card.author}
+            </span>
+          </div>
+          <div style={{ fontSize: 10.5, color: "var(--text-faint)", marginBottom: 4 }}>
+            {card.folder}
+          </div>
+          <div className="hover-preview-body">
+            {card.excerpt || "Empty note"}
+            {card.excerpt.length >= 260 ? "…" : ""}
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
 function stripFrontmatter(raw: string): string {
   if (raw.startsWith("---\n") || raw.startsWith("---\r\n")) {
     const end = raw.indexOf("\n---", 3);
@@ -190,7 +407,15 @@ function TranscludeEmbed({ targetSpec }: { targetSpec: string }) {
       : [targetSpec.slice(0, idx), targetSpec.slice(idx + 1)];
   }, [targetSpec]);
 
+  const lower = target.toLowerCase();
+  const isImage = /\.(png|jpe?g|gif|webp|svg)$/i.test(lower);
+  const isPdf = /\.pdf$/i.test(lower);
+  const isAudio = /\.(mp3|wav)$/i.test(lower);
+  const isVideo = /\.mp4$/i.test(lower);
+  const isMedia = isImage || isPdf || isAudio || isVideo;
+
   useEffect(() => {
+    if (isMedia) return;
     let active = true;
     api
       .resolve(target)
@@ -205,7 +430,41 @@ function TranscludeEmbed({ targetSpec }: { targetSpec: string }) {
     return () => {
       active = false;
     };
-  }, [target, heading]);
+  }, [target, heading, isMedia]);
+
+  if (isMedia) {
+    const mediaUrl = `/api/attachments/${encodeURIComponent(target.replace(/^attachments\//i, ""))}`;
+    if (isImage) {
+      return (
+        <span className="media-embed-wrap">
+          <img src={mediaUrl} alt={target} className="preview-img" loading="lazy" />
+          <span className="media-caption">{target}</span>
+        </span>
+      );
+    }
+    if (isPdf) {
+      return (
+        <span className="media-embed-wrap">
+          <iframe src={mediaUrl} title={target} className="preview-pdf" />
+          <span className="media-caption">📄 {target}</span>
+        </span>
+      );
+    }
+    if (isAudio) {
+      return (
+        <span className="media-embed-wrap">
+          <audio controls src={mediaUrl} style={{ width: "100%" }} />
+          <span className="media-caption">🎵 {target}</span>
+        </span>
+      );
+    }
+    return (
+      <span className="media-embed-wrap">
+        <video controls src={mediaUrl} className="preview-img" />
+        <span className="media-caption">🎬 {target}</span>
+      </span>
+    );
+  }
 
   return (
     <span className="transclude-card" style={{ display: "block" }}>
@@ -268,7 +527,6 @@ export default function Preview({
   onToggleTodo?: (index: number) => void;
 }) {
   const notes = useStore((s) => s.notes);
-  const open = useStore((s) => s.open);
 
   const knownSet = useMemo(() => {
     const s = new Set<string>();
@@ -295,12 +553,20 @@ export default function Preview({
         rehypePlugins={[rehypeKatex, rehypeHighlight]}
         urlTransform={urlTransform}
         components={{
+          h1: ({ children }) => <h1 id={extractText(children).toLowerCase().replace(/[^a-z0-9]+/g, "-")}>{children}</h1>,
+          h2: ({ children }) => <h2 id={extractText(children).toLowerCase().replace(/[^a-z0-9]+/g, "-")}>{children}</h2>,
+          h3: ({ children }) => <h3 id={extractText(children).toLowerCase().replace(/[^a-z0-9]+/g, "-")}>{children}</h3>,
+          h4: ({ children }) => <h4 id={extractText(children).toLowerCase().replace(/[^a-z0-9]+/g, "-")}>{children}</h4>,
           pre: ({ children }) => {
             const child = React.isValidElement(children) ? children : null;
             const cls = String((child?.props as any)?.className || "");
             if (cls.includes("language-mermaid")) {
               const code = extractText(child).replace(/\n$/, "");
               return <MermaidBlock code={code} />;
+            }
+            if (cls.includes("language-query") || cls.includes("language-dataview")) {
+              const code = extractText(child).replace(/\n$/, "");
+              return <DataviewQueryBlock query={code} />;
             }
             return <CodeBlockWithCopy>{children}</CodeBlockWithCopy>;
           },
@@ -349,23 +615,9 @@ export default function Preview({
               const target = decodeURIComponent(href.slice("wikilink:".length));
               const exists = knownSet.has(target.toLowerCase());
               return (
-                <a
-                  href={href}
-                  className={`wikilink-a ${exists ? "" : "ghost"}`}
-                  title={exists ? `Open ${target}` : `Create ${target}`}
-                  onClick={async (e) => {
-                    e.preventDefault();
-                    const res = await api.resolve(target);
-                    if (res.id) {
-                      open(res.id, true);
-                    } else {
-                      const created = await api.create(target);
-                      open(created.id, true);
-                    }
-                  }}
-                >
+                <WikilinkWithHover href={href} target={target} exists={exists}>
                   {children}
-                </a>
+                </WikilinkWithHover>
               );
             }
             return (
