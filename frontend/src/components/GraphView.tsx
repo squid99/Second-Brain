@@ -423,6 +423,9 @@ export default function GraphView() {
         const t = l.target as GraphNode;
         return s?.ghost || t?.ghost ? Math.round(physics.linkDistance * 0.75) : physics.linkDistance;
       });
+      if (typeof link.strength === "function") {
+        link.strength(0.65);
+      }
     }
     fg.d3Force("collide", makeCollisionForce(physics.collisionPadding) as any);
     fg.d3Force("gravity", makeGravityForce(physics.orphanGravity) as any);
@@ -643,13 +646,16 @@ export default function GraphView() {
         if (n.fx !== undefined) {
           n.fx = undefined;
           n.fy = undefined;
+          (n as any)._explicitPin = false;
           notify("Unpinned dot", n.title, "info");
         } else {
           n.fx = n.x;
           n.fy = n.y;
+          (n as any)._explicitPin = true;
           notify("📌 Pinned dot in place", n.title, "info");
         }
         syncPinnedCount();
+        persistLayoutSoon();
         return;
       }
 
@@ -1870,13 +1876,17 @@ export default function GraphView() {
               if (n.fx !== undefined) {
                 n.fx = undefined;
                 n.fy = undefined;
+                (n as any)._explicitPin = false;
+                fgRef.current?.d3ReheatSimulation();
                 notify("Unpinned dot", n.title, "info");
               } else {
                 n.fx = n.x;
                 n.fy = n.y;
+                (n as any)._explicitPin = true;
                 notify("📌 Pinned dot in place", n.title, "info");
               }
               syncPinnedCount();
+              persistLayoutSoon();
             }}
           >
             <span>{nodeMenu.node.fx !== undefined ? "📌 Unpin Dot" : "📌 Pin Dot Here"}</span>
@@ -1913,17 +1923,23 @@ export default function GraphView() {
         onNodeClick={handleNodeClick}
         onNodeRightClick={handleNodeRightClick}
         onNodeDragEnd={(node: any) => {
-          const n = node as GraphNode;
-          // Auto-pin node where the user dropped it so spatial layouts stay intentional
-          n.fx = n.x;
-          n.fy = n.y;
+          const n = node as GraphNode & { _explicitPin?: boolean };
+          // Release node on drop so linked dots pull each other elastically (only stay pinned if explicitly pinned via Alt+Click / menu)
+          if (n._explicitPin) {
+            n.fx = n.x;
+            n.fy = n.y;
+          } else {
+            n.fx = undefined;
+            n.fy = undefined;
+          }
+          fgRef.current?.d3ReheatSimulation();
           syncPinnedCount();
           persistLayoutSoon();
         }}
         onEngineStop={persistLayoutSoon}
-        d3AlphaDecay={0.022}
-        d3VelocityDecay={0.32}
-        cooldownTicks={140}
+        d3AlphaDecay={0.018}
+        d3VelocityDecay={0.28}
+        cooldownTicks={240}
       />
     </div>
   );
