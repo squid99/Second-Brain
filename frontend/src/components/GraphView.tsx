@@ -138,11 +138,11 @@ function makeCollisionForce(padding = 28) {
   return force;
 }
 
-// Physics containment: keeps connected webs lively & springy while preventing orphans or separate webs from drifting to infinity
+// Physics containment: allows unlinked dots & separate webs to rest on ANY side of the web while keeping them from drifting to infinity
 function makeGravityForce(orphanStrength = 0.08) {
   let nodes: GraphNode[] = [];
   const force = (alpha: number) => {
-    const maxRadius = Math.max(320, 180 + Math.sqrt(Math.max(1, nodes.length)) * 60);
+    const freeRadius = Math.max(260, 160 + Math.sqrt(Math.max(1, nodes.length)) * 52);
     for (let i = 0; i < nodes.length; i++) {
       const n = nodes[i] as GraphNode & { vx?: number; vy?: number };
       if (n.fx !== undefined || n.fy !== undefined) continue;
@@ -151,23 +151,17 @@ function makeGravityForce(orphanStrength = 0.08) {
       const isOrphan = (n.degree || 0) === 0;
       const dist = Math.hypot(n.x, n.y);
 
-      if (isOrphan) {
-        // Unlinked dots: gentle centering pull so they orbit cleanly near the graph
-        const k = orphanStrength * alpha;
-        n.vx = (n.vx ?? 0) - n.x * k;
-        n.vy = (n.vy ?? 0) - n.y * k;
+      if (dist > freeRadius) {
+        // Gentle orbital fence outside freeRadius so nothing ever wanders off to infinity, while preserving its angular side!
+        const excess = dist - freeRadius;
+        const fencePull = (excess / dist) * (isOrphan ? Math.max(0.12, orphanStrength * 1.8) : 0.14) * alpha;
+        n.vx = (n.vx ?? 0) - n.x * fencePull;
+        n.vy = (n.vy ?? 0) - n.y * fencePull;
       } else {
-        // Connected webs: whisper-light pull so links stay bouncy & free, just enough to keep separate webs from drifting apart
-        const k = 0.012 * alpha;
+        // Inside the workspace: whisper-light drift so orphans & separate webs can sit freely on top, bottom, left, or right
+        const k = (isOrphan ? orphanStrength * 0.18 : 0.006) * alpha;
         n.vx = (n.vx ?? 0) - n.x * k;
         n.vy = (n.vy ?? 0) - n.y * k;
-      }
-
-      // Soft outer orbital fence so neither orphans nor separate webs can ever wander to infinity
-      if (dist > maxRadius) {
-        const pull = ((dist - maxRadius) / dist) * 0.18;
-        n.vx = (n.vx ?? 0) - n.x * pull;
-        n.vy = (n.vy ?? 0) - n.y * pull;
       }
     }
   };
@@ -685,25 +679,24 @@ export default function GraphView() {
     setNodeMenu({ x: clampedX, y: clampedY, node: n });
   }, []);
 
-  // Exact pointer hitbox: covers full visual orb + tight screen-space cushion AND the exact measured label pill below it
+  // Exact pointer hitbox: always computed LIVE from current (n.x, n.y) so moving a dot never leaves a stale hitbox behind
   const paintNodePointerArea = useCallback(
     (node: any, color: string, ctx: CanvasRenderingContext2D, globalScale: number) => {
-      const n = node as GraphNode & { _pillBox?: [number, number, number, number] };
+      const n = node as GraphNode & { _pillMeta?: [number, number, number] };
       const x = n.x ?? 0;
       const y = n.y ?? 0;
       const r = nodeRadius(n);
-      const cushion = Math.min(6, Math.max(2.5, 5 / Math.max(0.4, globalScale)));
-      const hitR = r + cushion;
+      const hitR = Math.max(r + 4.5, 11 / Math.sqrt(Math.max(0.25, globalScale)));
 
       ctx.fillStyle = color;
       ctx.beginPath();
       ctx.arc(x, y, hitR, 0, Math.PI * 2);
       ctx.fill();
 
-      // Use the exact measured pill rectangle recorded during paintNode so clicking/dragging the label always hits the node
-      if (n._pillBox) {
-        const [bx, by, bw, bh] = n._pillBox;
-        ctx.fillRect(bx - 1, by - 1, bw + 2, bh + 2);
+      // Anchor pill hitbox dynamically to live (x, y) using relative dimensions only
+      if (n._pillMeta) {
+        const [bw, bh, offsetY] = n._pillMeta;
+        ctx.fillRect(x - bw / 2 - 1, y + offsetY - 1, bw + 2, bh + 2);
       }
     },
     []
@@ -1072,9 +1065,10 @@ export default function GraphView() {
         const padY = 2.2 / Math.sqrt(globalScale);
         const boxW = textW + padX * 2;
         const boxH = fontSize + padY * 2;
+        const offsetY = r + 3.5 / Math.sqrt(globalScale);
         const boxX = x - boxW / 2;
-        const boxY = y + r + 3.5 / Math.sqrt(globalScale);
-        (n as any)._pillBox = [boxX, boxY, boxW, boxH];
+        const boxY = y + offsetY;
+        (n as any)._pillMeta = [boxW, boxH, offsetY];
 
         roundRectPath(ctx, boxX, boxY, boxW, boxH, 3.5 / Math.sqrt(globalScale));
         ctx.fillStyle = isFocus
@@ -1105,12 +1099,12 @@ export default function GraphView() {
           : `rgba(226, 232, 240, ${alpha})`;
         ctx.fillText(labelText, x, boxY + boxH / 2 + 0.3 / Math.sqrt(globalScale));
       } else {
-        (n as any)._pillBox = undefined;
+        (n as any)._pillMeta = undefined;
       }
 
       ctx.restore();
     },
-    [hoverId, linkSourceId, pathNodeSet, neighbors, openId, agentsByNode]
+    [hoverId, linkSourceId, pathNodeSet, neighbors, openId, agentsByNode, colorGroups]
   );
 
   // Curved links with directional arrowheads, slow ambient neural drift on AI links, and burst particle on link.created
