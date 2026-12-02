@@ -138,27 +138,36 @@ function makeCollisionForce(padding = 28) {
   return force;
 }
 
-// Gentle centering gravity + soft radial boundary so disconnected/orphan dots never drift to infinity
-function makeGravityForce(baseStrength = 0.06, orphanMultiplier = 1.8) {
+// Physics containment: keeps connected webs lively & springy while preventing orphans or separate webs from drifting to infinity
+function makeGravityForce() {
   let nodes: GraphNode[] = [];
   const force = (alpha: number) => {
-    const maxRadius = Math.max(280, 150 + Math.sqrt(Math.max(1, nodes.length)) * 55);
+    const maxRadius = Math.max(320, 180 + Math.sqrt(Math.max(1, nodes.length)) * 60);
     for (let i = 0; i < nodes.length; i++) {
       const n = nodes[i] as GraphNode & { vx?: number; vy?: number };
       if (n.fx !== undefined || n.fy !== undefined) continue;
       if (typeof n.x !== "number" || typeof n.y !== "number") continue;
 
       const isOrphan = (n.degree || 0) === 0;
-      const k = baseStrength * (isOrphan ? orphanMultiplier : 1) * alpha;
-      n.vx = (n.vx ?? 0) - n.x * k;
-      n.vy = (n.vy ?? 0) - n.y * k;
-
-      // Soft outer orbital fence so no unlinked dot can ever escape to infinity
       const dist = Math.hypot(n.x, n.y);
+
+      if (isOrphan) {
+        // Unlinked dots: gentle centering pull so they orbit cleanly near the graph
+        const k = 0.08 * alpha;
+        n.vx = (n.vx ?? 0) - n.x * k;
+        n.vy = (n.vy ?? 0) - n.y * k;
+      } else {
+        // Connected webs: whisper-light pull so links stay bouncy & free, just enough to keep separate webs from drifting apart
+        const k = 0.012 * alpha;
+        n.vx = (n.vx ?? 0) - n.x * k;
+        n.vy = (n.vy ?? 0) - n.y * k;
+      }
+
+      // Soft outer orbital fence so neither orphans nor separate webs can ever wander to infinity
       if (dist > maxRadius) {
-        const pull = ((dist - maxRadius) / dist) * 0.25;
-        n.vx -= n.x * pull;
-        n.vy -= n.y * pull;
+        const pull = ((dist - maxRadius) / dist) * 0.18;
+        n.vx = (n.vx ?? 0) - n.x * pull;
+        n.vy = (n.vy ?? 0) - n.y * pull;
       }
     }
   };
@@ -363,8 +372,8 @@ export default function GraphView() {
     if (!fg) return;
     const charge = fg.d3Force("charge") as any;
     if (charge && typeof charge.strength === "function") {
-      charge.strength(-220);
-      if (typeof charge.distanceMax === "function") charge.distanceMax(320);
+      charge.strength(-245);
+      if (typeof charge.distanceMax === "function") charge.distanceMax(340);
     }
     const link = fg.d3Force("link") as any;
     if (link && typeof link.distance === "function") {
@@ -375,7 +384,7 @@ export default function GraphView() {
       });
     }
     fg.d3Force("collide", makeCollisionForce(26) as any);
-    fg.d3Force("gravity", makeGravityForce(0.06, 1.8) as any);
+    fg.d3Force("gravity", makeGravityForce() as any);
     fg.d3ReheatSimulation();
   }, [graphVersion, localDepth]);
 
