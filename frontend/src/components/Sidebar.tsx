@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import { useStore } from "../store";
 import { onNoteEvent } from "../ws";
+import { openOrCreateDailyNote } from "./CommandPalette";
 import type { GraphInsights, SearchHit, SearchMode, TrashItem, TreeNode } from "../types";
 
 interface CtxMenuState {
@@ -17,6 +18,10 @@ export default function Sidebar() {
   const notes = useStore((s) => s.notes);
   const tags = useStore((s) => s.tags);
   const openId = useStore((s) => s.openId);
+  const bookmarks = useStore((s) => s.bookmarks);
+  const toggleBookmark = useStore((s) => s.toggleBookmark);
+  const openSecondary = useStore((s) => s.openSecondary);
+  const setView = useStore((s) => s.setView);
   const open = useStore((s) => s.open);
   const focus = useStore((s) => s.focus);
   const filters = useStore((s) => s.filters);
@@ -410,6 +415,14 @@ export default function Sidebar() {
               {notes.length} notes
             </span>
             <div style={{ display: "flex", gap: 4 }}>
+              <button
+                className="btn"
+                style={{ padding: "2px 6px" }}
+                onClick={() => void openOrCreateDailyNote()}
+                title="Open Today's Daily Note (Alt+D)"
+              >
+                📅
+              </button>
               <button className="btn" onClick={handleNewNote}>
                 + note
               </button>
@@ -419,6 +432,39 @@ export default function Sidebar() {
             </div>
           </div>
           <div className="sidebar-body">
+            {bookmarks.length > 0 && (
+              <div className="bookmarks-section">
+                <div className="bookmarks-header">★ Bookmarks ({bookmarks.length})</div>
+                {bookmarks.map((bid) => {
+                  const bNote = notes.find((n) => n.id === bid);
+                  if (!bNote) return null;
+                  return (
+                    <div
+                      key={bid}
+                      className={`tree-row ${openId === bid ? "active" : ""}`}
+                      style={{ paddingLeft: 10 }}
+                      onClick={() => open(bid, true)}
+                      title={`Open bookmarked note: ${bNote.title}`}
+                    >
+                      <span style={{ color: "var(--amber)", fontSize: 11 }}>★</span>
+                      <span style={{ overflow: "hidden", textOverflow: "ellipsis", flex: 1 }}>
+                        {bNote.title}
+                      </span>
+                      <span
+                        className="bookmark-remove"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleBookmark(bid);
+                        }}
+                        title="Remove bookmark"
+                      >
+                        ×
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
             {tree ? renderTree(tree) : null}
           </div>
 
@@ -670,6 +716,27 @@ export default function Sidebar() {
             }}
           >
             <span>Open Note</span>
+          </div>
+          <div
+            className="ctx-item"
+            onClick={() => {
+              openSecondary(ctxMenu.id);
+              setView("note");
+              setCtxMenu(null);
+            }}
+          >
+            <span>◫ Open in Split Pane</span>
+          </div>
+          <div
+            className="ctx-item"
+            onClick={() => {
+              toggleBookmark(ctxMenu.id);
+              setCtxMenu(null);
+            }}
+          >
+            <span>
+              {bookmarks.includes(ctxMenu.id) ? "☆ Remove Bookmark" : "★ Bookmark Note"}
+            </span>
           </div>
           <div
             className="ctx-item"

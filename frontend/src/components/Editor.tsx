@@ -98,9 +98,20 @@ const wikilinkPlugin = ViewPlugin.fromClass(
   }
 );
 
-export default function Editor({ noteId }: { noteId: string }) {
+export default function Editor({
+  noteId,
+  isSecondary = false,
+  onCloseSecondary,
+}: {
+  noteId: string;
+  isSecondary?: boolean;
+  onCloseSecondary?: () => void;
+}) {
   const workspaceView = useStore((s) => s.view);
   const open = useStore((s) => s.open);
+  const closeTab = useStore((s) => s.closeTab);
+  const bookmarks = useStore((s) => s.bookmarks);
+  const toggleBookmark = useStore((s) => s.toggleBookmark);
   const setFilters = useStore((s) => s.setFilters);
   const refreshMeta = useStore((s) => s.refreshMeta);
   const notify = useStore((s) => s.notify);
@@ -341,7 +352,7 @@ export default function Editor({ noteId }: { noteId: string }) {
           await api.remove(note.id);
           await refreshMeta();
           notify("Moved to Trash", `[[${note.title}]] (restorable from sidebar)`, "info");
-          open(null, false);
+          closeTab(note.id);
         } catch (e: any) {
           notify("Delete failed", e?.message || "Error", "warn");
         }
@@ -558,7 +569,8 @@ export default function Editor({ noteId }: { noteId: string }) {
     : [];
 
   const availableModes: EditorMode[] =
-    workspaceView === "split" ? ["edit", "preview"] : ["edit", "split", "preview"];
+    workspaceView === "split" || isSecondary ? ["edit", "preview"] : ["edit", "split", "preview"];
+  const isBookmarked = bookmarks.includes(note.id);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
@@ -597,6 +609,25 @@ export default function Editor({ noteId }: { noteId: string }) {
           </div>
 
           <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
+            <button
+              className={`btn ${isBookmarked ? "active" : ""}`}
+              style={{
+                padding: "2px 6px",
+                fontSize: 11,
+                color: isBookmarked ? "var(--amber)" : undefined,
+              }}
+              onClick={() => {
+                toggleBookmark(note.id);
+                notify(
+                  isBookmarked ? "Removed Bookmark" : "★ Bookmarked Note",
+                  `[[${note.title}]]`,
+                  "info"
+                );
+              }}
+              title={isBookmarked ? "Remove from Bookmarks" : "Star / Bookmark this note"}
+            >
+              {isBookmarked ? "★" : "☆"}
+            </button>
             <button
               className={`btn ${note.protected ? "cyan active" : ""}`}
               style={{ padding: "2px 6px", fontSize: 11 }}
@@ -661,14 +692,25 @@ export default function Editor({ noteId }: { noteId: string }) {
                 </button>
               ))}
             </div>
-            <button
-              className="btn"
-              style={{ padding: "2px 6px", fontSize: 11, color: "var(--danger)" }}
-              onClick={handleDelete}
-              title="Move note to trash"
-            >
-              🗑
-            </button>
+            {isSecondary && onCloseSecondary ? (
+              <button
+                className="btn"
+                style={{ padding: "2px 6px", fontSize: 11 }}
+                onClick={onCloseSecondary}
+                title="Close split comparison pane"
+              >
+                ✕
+              </button>
+            ) : (
+              <button
+                className="btn"
+                style={{ padding: "2px 6px", fontSize: 11, color: "var(--danger)" }}
+                onClick={handleDelete}
+                title="Move note to trash"
+              >
+                🗑
+              </button>
+            )}
           </div>
         </div>
 

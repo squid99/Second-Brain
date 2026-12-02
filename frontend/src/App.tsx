@@ -7,6 +7,7 @@ import Editor from "./components/Editor";
 import Sidebar from "./components/Sidebar";
 import RightPanel from "./components/RightPanel";
 import QuickSwitcher from "./components/QuickSwitcher";
+import CommandPalette, { openOrCreateDailyNote } from "./components/CommandPalette";
 import PromptModal from "./components/PromptModal";
 
 type DragTarget = "left" | "right" | "split" | null;
@@ -21,8 +22,20 @@ export default function App() {
   const view = useStore((s) => s.view);
   const setView = useStore((s) => s.setView);
   const openId = useStore((s) => s.openId);
+  const secondaryNoteId = useStore((s) => s.secondaryNoteId);
+  const openTabs = useStore((s) => s.openTabs);
+  const pinnedTabs = useStore((s) => s.pinnedTabs);
+  const navHistory = useStore((s) => s.navHistory);
+  const navIndex = useStore((s) => s.navIndex);
+  const notes = useStore((s) => s.notes);
   const open = useStore((s) => s.open);
+  const closeTab = useStore((s) => s.closeTab);
+  const togglePinTab = useStore((s) => s.togglePinTab);
+  const openSecondary = useStore((s) => s.openSecondary);
+  const goBack = useStore((s) => s.goBack);
+  const goForward = useStore((s) => s.goForward);
   const switcher = useStore((s) => s.switcher);
+  const paletteOpen = useStore((s) => s.paletteOpen);
   const helpOpen = useStore((s) => s.helpOpen);
   const toasts = useStore((s) => s.toasts);
   const notify = useStore((s) => s.notify);
@@ -101,9 +114,21 @@ export default function App() {
       } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "u") {
         e.preventDefault();
         window.dispatchEvent(new CustomEvent("vault-git-push"));
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "p") {
+        e.preventDefault();
+        set({ paletteOpen: !useStore.getState().paletteOpen, switcher: false });
+      } else if (e.altKey && e.key.toLowerCase() === "d") {
+        e.preventDefault();
+        void openOrCreateDailyNote();
+      } else if (e.altKey && e.key === "ArrowLeft") {
+        e.preventDefault();
+        useStore.getState().goBack();
+      } else if (e.altKey && e.key === "ArrowRight") {
+        e.preventDefault();
+        useStore.getState().goForward();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        set({ switcher: !useStore.getState().switcher });
+        set({ switcher: !useStore.getState().switcher, paletteOpen: false });
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "g") {
         e.preventDefault();
         setView("graph");
@@ -115,6 +140,7 @@ export default function App() {
         set({ helpOpen: !useStore.getState().helpOpen });
       } else if (e.key === "Escape") {
         if (useStore.getState().switcher) set({ switcher: false });
+        if (useStore.getState().paletteOpen) set({ paletteOpen: false });
         if (useStore.getState().helpOpen) set({ helpOpen: false });
         setCaptureOpen(false);
       }
@@ -395,8 +421,125 @@ export default function App() {
 
           {(view === "split" || view === "note") && (
             <div className="pane-editor">
+              {/* Multi-Tab Bar + Navigation History + Daily/Split/Palette actions */}
+              <div className="editor-tabbar">
+                <div className="tabbar-nav">
+                  <button
+                    className="tabbar-icon-btn"
+                    disabled={navIndex <= 0}
+                    onClick={goBack}
+                    title="Navigate Back (Alt+←)"
+                  >
+                    ←
+                  </button>
+                  <button
+                    className="tabbar-icon-btn"
+                    disabled={navIndex >= navHistory.length - 1}
+                    onClick={goForward}
+                    title="Navigate Forward (Alt+→)"
+                  >
+                    →
+                  </button>
+                </div>
+                <div className="tabbar-tabs">
+                  {openTabs.map((tid) => {
+                    const tNote = notes.find((n) => n.id === tid);
+                    const label = tNote?.title || tid.split("/").pop() || tid;
+                    const isActive = openId === tid;
+                    const isPinned = pinnedTabs.includes(tid);
+                    return (
+                      <div
+                        key={tid}
+                        className={`editor-tab ${isActive ? "active" : ""} ${isPinned ? "pinned" : ""}`}
+                        onClick={() => open(tid, true)}
+                        onDoubleClick={() => togglePinTab(tid)}
+                        onMouseDown={(e) => {
+                          if (e.button === 1 && !isPinned) {
+                            e.preventDefault();
+                            closeTab(tid);
+                          }
+                        }}
+                        title={`${label}${isPinned ? " (Pinned · double-click to unpin)" : " · double-click to pin"}`}
+                      >
+                        {isPinned && <span style={{ fontSize: 10 }}>📌</span>}
+                        <span className="editor-tab-label">{label}</span>
+                        {!isPinned && (
+                          <button
+                            className="editor-tab-close"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              closeTab(tid);
+                            }}
+                            title="Close tab"
+                          >
+                            ×
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="tabbar-actions">
+                  <button
+                    className="tabbar-icon-btn"
+                    onClick={() => void openOrCreateDailyNote()}
+                    title="Open Today's Daily Note (Alt+D)"
+                  >
+                    📅
+                  </button>
+                  {openId && (
+                    <button
+                      className={`tabbar-icon-btn ${secondaryNoteId ? "active" : ""}`}
+                      onClick={() => {
+                        if (secondaryNoteId) {
+                          openSecondary(null);
+                        } else {
+                          const other =
+                            openTabs.find((t) => t !== openId) ||
+                            notes.find((n) => n.id !== openId)?.id ||
+                            openId;
+                          openSecondary(other);
+                          setView("note");
+                        }
+                      }}
+                      title={
+                        secondaryNoteId
+                          ? "Close Side-by-Side Comparison Pane"
+                          : "Compare Two Notes Side-by-Side"
+                      }
+                    >
+                      ◫
+                    </button>
+                  )}
+                  <button
+                    className="tabbar-icon-btn"
+                    onClick={() => set({ paletteOpen: true })}
+                    title="Command Palette & Templates (Ctrl+P)"
+                  >
+                    ⌘P
+                  </button>
+                </div>
+              </div>
+
               {openId ? (
-                <Editor noteId={openId} />
+                secondaryNoteId && view === "note" ? (
+                  <div className="split-editors">
+                    <div className="split-editor-pane">
+                      <Editor noteId={openId} />
+                    </div>
+                    <div className="split-editor-pane secondary">
+                      <Editor
+                        noteId={secondaryNoteId}
+                        isSecondary
+                        onCloseSecondary={() => openSecondary(null)}
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+                    <Editor noteId={openId} />
+                  </div>
+                )
               ) : (
                 <div
                   style={{
@@ -407,7 +550,7 @@ export default function App() {
                     color: "var(--text-faint)",
                   }}
                 >
-                  Select a node or press Ctrl+K to open a note
+                  Select a node, press Ctrl+K to open a note, or Ctrl+P for Command Palette
                 </div>
               )}
             </div>
@@ -428,6 +571,13 @@ export default function App() {
       </div>
 
       {switcher && <QuickSwitcher />}
+      {paletteOpen && (
+        <CommandPalette
+          onCycleAiPolicy={cycleAiPolicy}
+          onRunGardener={handleRunGardener}
+          onOpenCapture={() => setCaptureOpen(true)}
+        />
+      )}
       <PromptModal />
 
       {/* Quick Capture Modal */}
@@ -679,6 +829,12 @@ export default function App() {
                       <h4>Global Shortcuts</h4>
                       <p>
                         <span className="kbd">Ctrl+K</span> Quick Switcher + Semantic Search
+                        <br />
+                        <span className="kbd">Ctrl+P</span> Command Palette &amp; Templates
+                        <br />
+                        <span className="kbd">Alt+D</span> Open Today's Daily Note
+                        <br />
+                        <span className="kbd">Alt+← / →</span> Navigate Back / Forward
                         <br />
                         <span className="kbd">Ctrl+Shift+N</span> Quick Capture to Ideas Inbox
                         <br />

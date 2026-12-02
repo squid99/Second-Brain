@@ -56,7 +56,14 @@ interface State {
   toasts: ToastItem[];
   dialog: DialogConfig | null;
   helpOpen: boolean;
+  paletteOpen: boolean;
   openId: string | null;
+  secondaryNoteId: string | null;
+  openTabs: string[];
+  pinnedTabs: string[];
+  bookmarks: string[];
+  navHistory: string[];
+  navIndex: number;
   view: View;
   filters: Filters;
   followAI: boolean;
@@ -68,7 +75,13 @@ interface State {
   noteTick: number;           // bump when open note changed remotely
   setFilters: (f: Partial<Filters>) => void;
   setView: (v: View) => void;
-  open: (id: string | null, focus?: boolean) => void;
+  open: (id: string | null, focus?: boolean, opts?: { skipHistory?: boolean }) => void;
+  closeTab: (id: string) => void;
+  togglePinTab: (id: string) => void;
+  openSecondary: (id: string | null) => void;
+  goBack: () => void;
+  goForward: () => void;
+  toggleBookmark: (id: string) => void;
   focus: (id: string) => void;
   loadGraph: () => Promise<void>;
   refreshMeta: () => Promise<void>;
@@ -84,6 +97,24 @@ interface State {
 
 let toastSeq = 1;
 
+function loadList(key: string): string[] {
+  try {
+    const raw = localStorage.getItem(key);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter((x) => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveList(key: string, list: string[]) {
+  try {
+    localStorage.setItem(key, JSON.stringify(list));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 export const useStore = create<State>((set, get) => ({
   graph: { nodes: [], links: [] },
   graphVersion: 0,
@@ -95,7 +126,14 @@ export const useStore = create<State>((set, get) => ({
   toasts: [],
   dialog: null,
   helpOpen: false,
+  paletteOpen: false,
   openId: null,
+  secondaryNoteId: null,
+  openTabs: loadList("sb_tabs"),
+  pinnedTabs: loadList("sb_pinned_tabs"),
+  bookmarks: loadList("sb_bookmarks"),
+  navHistory: [],
+  navIndex: -1,
   view: "graph",
   filters: { orphans: true, ghosts: true, author: "all", tag: null },
   followAI: false,
@@ -108,10 +146,99 @@ export const useStore = create<State>((set, get) => ({
   set: (p) => set(p),
   setFilters: (f) => set({ filters: { ...get().filters, ...f } }),
   setView: (view) => set({ view }),
-  open: (id, focus = true) => {
+  open: (id, focus = true, opts) => {
     const s = get();
-    set({ openId: id, view: id && s.view === "graph" ? "split" : s.view });
+    let nextTabs = s.openTabs;
+    let nextHistory = s.navHistory;
+    let nextIndex = s.navIndex;
+
+    if (id) {
+      if (!nextTabs.includes(id)) {
+        nextTabs = [...nextTabs, id];
+        saveList("sb_tabs", nextTabs);
+      }
+      if (!opts?.skipHistory) {
+        const cur = nextIndex >= 0 ? nextHistory[nextIndex] : null;
+        if (cur !== id) {
+          nextHistory = [...nextHistory.slice(0, nextIndex + 1), id].slice(-60);
+          nextIndex = nextHistory.length - 1;
+        }
+      }
+    }
+
+    set({
+      openId: id,
+      openTabs: nextTabs,
+      navHistory: nextHistory,
+      navIndex: nextIndex,
+      view: id && s.view === "graph" ? "split" : s.view,
+    });
     if (id && focus) get().focus(id);
+  },
+  closeTab: (id) => {
+    const s = get();
+    const idx = s.openTabs.indexOf(id);
+    const nextTabs = s.openTabs.filter((t) => t !== id);
+    const nextPinned = s.pinnedTabs.filter((t) => t !== id);
+    saveList("sb_tabs", nextTabs);
+    saveList("sb_pinned_tabs", nextPinned);
+
+    let nextOpen = s.openId;
+    if (s.openId === id) {
+      if (nextTabs.length === 0) {
+        nextOpen = null;
+      } else {
+        nextOpen = nextTabs[Math.min(Math.max(0, idx), nextTabs.length - 1)];
+      }
+    }
+    const nextSecondary = s.secondaryNoteId === id ? null : s.secondaryNoteId;
+    set({ openTabs: nextTabs, pinnedTabs: nextPinned, openId: nextOpen, secondaryNoteId: nextSecondary });
+  },
+  togglePinTab: (id) => {
+    const s = get();
+    const isPinned = s.pinnedTabs.includes(id);
+    const nextPinned = isPinned
+      ? s.pinnedTabs.filter((t) => t !== id)
+      : [...s.pinnedTabs, id];
+    const nextTabs = [
+      ...s.openTabs.filter((t) => nextPinned.includes(t)),
+      ...s.openTabs.filter((t) => !nextPinned.includes(t)),
+    ];
+    saveList("sb_pinned_tabs", nextPinned);
+    saveList("sb_tabs", nextTabs);
+    set({ pinnedTabs: nextPinned, openTabs: nextTabs });
+  },
+  openSecondary: (id) => {
+    const s = get();
+    set({
+      secondaryNoteId: id,
+      view: id && s.view === "graph" ? "note" : s.view,
+    });
+  },
+  goBack: () => {
+    const s = get();
+    if (s.navIndex <= 0) return;
+    const prevIdx = s.navIndex - 1;
+    const target = s.navHistory[prevIdx];
+    if (!target) return;
+    set({ navIndex: prevIdx });
+    get().open(target, true, { skipHistory: true });
+  },
+  goForward: () => {
+    const s = get();
+    if (s.navIndex >= s.navHistory.length - 1) return;
+    const nextIdx = s.navIndex + 1;
+    const target = s.navHistory[nextIdx];
+    if (!target) return;
+    set({ navIndex: nextIdx });
+    get().open(target, true, { skipHistory: true });
+  },
+  toggleBookmark: (id) => {
+    const s = get();
+    const exists = s.bookmarks.includes(id);
+    const next = exists ? s.bookmarks.filter((b) => b !== id) : [id, ...s.bookmarks];
+    saveList("sb_bookmarks", next);
+    set({ bookmarks: next });
   },
   focus: (id) => set({ focusId: id, focusTick: get().focusTick + 1 }),
   loadGraph: async () => {
