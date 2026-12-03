@@ -137,6 +137,12 @@ export default function App() {
       } else if (e.altKey && e.key.toLowerCase() === "d") {
         e.preventDefault();
         void openOrCreateDailyNote();
+      } else if (e.altKey && e.key.toLowerCase() === "w") {
+        e.preventDefault();
+        const st = useStore.getState();
+        if (st.openId && !st.pinnedTabs.includes(st.openId)) {
+          st.closeTab(st.openId);
+        }
       } else if (e.altKey && e.key === "ArrowLeft") {
         e.preventDefault();
         useStore.getState().goBack();
@@ -602,6 +608,7 @@ export default function App() {
           onCycleAiPolicy={cycleAiPolicy}
           onRunGardener={handleRunGardener}
           onOpenCapture={() => setCaptureOpen(true)}
+          onOpenSettings={() => setSettingsOpen(true)}
         />
       )}
       {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
@@ -859,9 +866,15 @@ export default function App() {
                         <br />
                         <span className="kbd">Ctrl+P</span> Command Palette &amp; Templates
                         <br />
+                        <span className="kbd">Ctrl+,</span> Workspace Settings, Themes &amp; CSS
+                        <br />
                         <span className="kbd">Alt+D</span> Open Today's Daily Note
                         <br />
+                        <span className="kbd">Alt+W</span> Close Active Unpinned Tab
+                        <br />
                         <span className="kbd">Alt+← / →</span> Navigate Back / Forward
+                        <br />
+                        <span className="kbd">Ctrl+F / H</span> Find &amp; Replace in Note
                         <br />
                         <span className="kbd">Ctrl+Shift+N</span> Quick Capture to Ideas Inbox
                         <br />

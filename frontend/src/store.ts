@@ -77,6 +77,7 @@ interface State {
   setView: (v: View) => void;
   open: (id: string | null, focus?: boolean, opts?: { skipHistory?: boolean }) => void;
   closeTab: (id: string) => void;
+  renameTabId: (oldId: string, newId: string) => void;
   togglePinTab: (id: string) => void;
   openSecondary: (id: string | null) => void;
   goBack: () => void;
@@ -193,6 +194,26 @@ export const useStore = create<State>((set, get) => ({
     }
     const nextSecondary = s.secondaryNoteId === id ? null : s.secondaryNoteId;
     set({ openTabs: nextTabs, pinnedTabs: nextPinned, openId: nextOpen, secondaryNoteId: nextSecondary });
+  },
+  renameTabId: (oldId, newId) => {
+    const s = get();
+    const mapId = (x: string) => (x === oldId ? newId : x);
+    const dedup = (arr: string[]) => [...new Set(arr.map(mapId))];
+    const nextTabs = dedup(s.openTabs);
+    const nextPinned = dedup(s.pinnedTabs);
+    const nextBookmarks = dedup(s.bookmarks);
+    const nextHistory = s.navHistory.map(mapId);
+    saveList("sb_tabs", nextTabs);
+    saveList("sb_pinned_tabs", nextPinned);
+    saveList("sb_bookmarks", nextBookmarks);
+    set({
+      openTabs: nextTabs,
+      pinnedTabs: nextPinned,
+      bookmarks: nextBookmarks,
+      navHistory: nextHistory,
+      openId: s.openId === oldId ? newId : s.openId,
+      secondaryNoteId: s.secondaryNoteId === oldId ? newId : s.secondaryNoteId,
+    });
   },
   togglePinTab: (id) => {
     const s = get();

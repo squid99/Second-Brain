@@ -110,6 +110,7 @@ export default function Editor({
   const workspaceView = useStore((s) => s.view);
   const open = useStore((s) => s.open);
   const closeTab = useStore((s) => s.closeTab);
+  const renameTabId = useStore((s) => s.renameTabId);
   const bookmarks = useStore((s) => s.bookmarks);
   const toggleBookmark = useStore((s) => s.toggleBookmark);
   const setFilters = useStore((s) => s.setFilters);
@@ -131,6 +132,10 @@ export default function Editor({
   const [rawYaml, setRawYaml] = useState(false);
   const [propsOpen, setPropsOpen] = useState(false);
   const [outlineOpen, setOutlineOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [isLightTheme, setIsLightTheme] = useState(
+    () => document.documentElement.getAttribute("data-theme") === "light"
+  );
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState("");
   const [replaceQuery, setReplaceQuery] = useState("");
@@ -183,6 +188,41 @@ export default function Editor({
     window.addEventListener("toggle-editor-mode", handler);
     return () => window.removeEventListener("toggle-editor-mode", handler);
   }, [workspaceView]);
+
+  // Keep CodeMirror theme synced with Daylight Light / Dark themes + close More menu on outside click
+  useEffect(() => {
+    const onTheme = (ev: Event) => {
+      const detail = (ev as CustomEvent<string>).detail;
+      setIsLightTheme(detail === "light");
+    };
+    const onOutside = () => setMoreMenuOpen(false);
+    window.addEventListener("sb-theme-change", onTheme);
+    window.addEventListener("click", onOutside);
+    return () => {
+      window.removeEventListener("sb-theme-change", onTheme);
+      window.removeEventListener("click", onOutside);
+    };
+  }, []);
+
+  // Direct template/text insertion into active CodeMirror buffer (avoids 409 conflicts when note has unsaved edits)
+  useEffect(() => {
+    if (isSecondary) return;
+    const onInsert = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ noteId: string; text: string }>).detail;
+      if (!detail || detail.noteId !== noteId) return;
+      const view = cmViewRef.current;
+      if (view) {
+        const pos = view.state.selection.main.head;
+        view.dispatch({ changes: { from: pos, to: pos, insert: `\n${detail.text}` } });
+        view.focus();
+      } else {
+        setContent((cur) => cur + `\n${detail.text}`);
+        setDirty(true);
+      }
+    };
+    window.addEventListener("editor-insert-text", onInsert);
+    return () => window.removeEventListener("editor-insert-text", onInsert);
+  }, [isSecondary, noteId]);
 
   const fetchHistory = useCallback(() => {
     api
@@ -325,9 +365,9 @@ export default function Editor({
     const newId = note.folder ? `${note.folder}/${cleanTitle}` : cleanTitle;
     try {
       const renamed = await api.rename(note.id, newId);
+      renameTabId(note.id, renamed.id);
       await refreshMeta();
       notify("Renamed note", `[[${note.title}]] → [[${renamed.title}]]`, "success");
-      open(renamed.id, false);
     } catch (e: any) {
       notify("Rename failed", e?.message || "Error", "warn");
     }
@@ -794,6 +834,7 @@ export default function Editor({
 
   return (
     <div
+      className={findOpen ? "find-active" : undefined}
       style={{ display: "flex", flexDirection: "column", height: "100%" }}
       onKeyDown={(e) => {
         if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === "f" || e.key.toLowerCase() === "h")) {
@@ -859,58 +900,6 @@ export default function Editor({
               {isBookmarked ? "★" : "☆"}
             </button>
             <button
-              className={`btn ${note.protected ? "cyan active" : ""}`}
-              style={{ padding: "2px 6px", fontSize: 11 }}
-              onClick={() => handleToggleFlag("protected")}
-              title={
-                note.protected
-                  ? "Locked against AI overwrites, renames & deletes (click to unlock)"
-                  : "Lock note against AI overwrites, renames & deletes"
-              }
-            >
-              {note.protected ? "🔒" : "🔓"}
-            </button>
-            <button
-              className={`btn ${note.private ? "active" : ""}`}
-              style={{ padding: "2px 6px", fontSize: 11 }}
-              onClick={() => handleToggleFlag("private")}
-              title={
-                note.private
-                  ? "Private — hidden from AI agents & MCP tools (click to make visible)"
-                  : "Mark Private (hide from AI agents & MCP tools)"
-              }
-            >
-              {note.private ? "👁‍🗨" : "👁"}
-            </button>
-            <button
-              className={`btn ${historyOpen ? "active" : ""}`}
-              style={{ padding: "2px 7px", fontSize: 11 }}
-              onClick={() => {
-                const next = !historyOpen;
-                setHistoryOpen(next);
-                if (next) fetchHistory();
-              }}
-              title="Version History & Diffs"
-            >
-              ↺
-            </button>
-            <button
-              className="btn"
-              style={{ padding: "2px 7px", fontSize: 11 }}
-              onClick={handleExportNote}
-              title="Export note as Markdown (.md)"
-            >
-              ⬇
-            </button>
-            <button
-              className="btn"
-              style={{ padding: "2px 7px", fontSize: 11 }}
-              onClick={handleExportPdf}
-              title="Print / Export note as PDF"
-            >
-              🖨
-            </button>
-            <button
               className={`btn ${findOpen ? "active" : ""}`}
               style={{ padding: "2px 7px", fontSize: 11 }}
               onClick={() => setFindOpen((v) => !v)}
@@ -926,14 +915,6 @@ export default function Editor({
             >
               ≡
             </button>
-            <button
-              className={`btn ${propsOpen ? "active" : ""}`}
-              style={{ padding: "2px 7px", fontSize: 11 }}
-              onClick={() => setPropsOpen((v) => !v)}
-              title="Properties & Frontmatter Drawer"
-            >
-              ⚙
-            </button>
             <div className="seg-group">
               {availableModes.map((m) => (
                 <button
@@ -945,6 +926,83 @@ export default function Editor({
                   {m}
                 </button>
               ))}
+            </div>
+            <div style={{ position: "relative" }}>
+              <button
+                className={`btn ${moreMenuOpen || historyOpen || propsOpen || note.protected || note.private ? "active" : ""}`}
+                style={{ padding: "2px 7px", fontSize: 11 }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setMoreMenuOpen((v) => !v);
+                }}
+                title="More Note Actions (Lock, Private, History, Properties, Export)"
+              >
+                ⋯
+              </button>
+              {moreMenuOpen && (
+                <div
+                  className="ctx-menu"
+                  style={{ position: "absolute", right: 0, top: "calc(100% + 4px)", minWidth: 195 }}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div
+                    className="ctx-item"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      void handleToggleFlag("protected");
+                    }}
+                  >
+                    <span>{note.protected ? "🔓 Unlock Note (AI)" : "🔒 Lock Against AI"}</span>
+                  </div>
+                  <div
+                    className="ctx-item"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      void handleToggleFlag("private");
+                    }}
+                  >
+                    <span>{note.private ? "👁 Make Visible to AI" : "👁‍🗨 Mark Private"}</span>
+                  </div>
+                  <div
+                    className="ctx-item"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      const next = !historyOpen;
+                      setHistoryOpen(next);
+                      if (next) fetchHistory();
+                    }}
+                  >
+                    <span>↺ {historyOpen ? "Hide" : "Show"} Version History</span>
+                  </div>
+                  <div
+                    className="ctx-item"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      setPropsOpen((v) => !v);
+                    }}
+                  >
+                    <span>⚙ {propsOpen ? "Hide" : "Edit"} Properties</span>
+                  </div>
+                  <div
+                    className="ctx-item"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      handleExportNote();
+                    }}
+                  >
+                    <span>⬇ Export Markdown (.md)</span>
+                  </div>
+                  <div
+                    className="ctx-item"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      handleExportPdf();
+                    }}
+                  >
+                    <span>🖨 Export / Print PDF</span>
+                  </div>
+                </div>
+              )}
             </div>
             {isSecondary && onCloseSecondary ? (
               <button
@@ -1390,7 +1448,7 @@ export default function Editor({
             <CodeMirror
               value={editorValue}
               height="100%"
-              theme="dark"
+              theme={isLightTheme ? "light" : "dark"}
               extensions={extensions}
               onCreateEditor={(view) => {
                 cmViewRef.current = view;

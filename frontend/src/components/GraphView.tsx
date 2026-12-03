@@ -251,12 +251,31 @@ export default function GraphView() {
   const [showClusters, setShowClusters] = useState(true);
   const [radarCollapsed, setRadarCollapsed] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [physics, setPhysics] = useState({
-    charge: -245,
-    linkDistance: 95,
-    orphanGravity: 0.08,
-    collisionPadding: 26,
+  const [physics, setPhysics] = useState<{
+    charge: number;
+    linkDistance: number;
+    orphanGravity: number;
+    collisionPadding: number;
+  }>(() => {
+    try {
+      const raw = localStorage.getItem("sb_graph_physics");
+      if (raw) {
+        const p = JSON.parse(raw);
+        if (p && typeof p.charge === "number") return p;
+      }
+    } catch {
+      // ignore
+    }
+    return { charge: -245, linkDistance: 95, orphanGravity: 0.08, collisionPadding: 26 };
   });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("sb_graph_physics", JSON.stringify(physics));
+    } catch {
+      // ignore
+    }
+  }, [physics]);
   const [colorGroups, setColorGroups] = useState<ColorGroupRule[]>(() => {
     try {
       const raw = localStorage.getItem("sb_graph_groups");

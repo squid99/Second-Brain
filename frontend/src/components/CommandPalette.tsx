@@ -69,10 +69,12 @@ export default function CommandPalette({
   onCycleAiPolicy,
   onRunGardener,
   onOpenCapture,
+  onOpenSettings,
 }: {
   onCycleAiPolicy: () => void;
   onRunGardener: () => void;
   onOpenCapture: () => void;
+  onOpenSettings: () => void;
 }) {
   const notes = useStore((s) => s.notes);
   const openId = useStore((s) => s.openId);
@@ -102,7 +104,9 @@ export default function CommandPalette({
     const activeNote = notes.find((n) => n.id === openId);
     const expanded = expandTemplate(rawBody, activeNote?.title || name);
     if (openId) {
-      await api.appendNote(openId, `\n${expanded}`);
+      window.dispatchEvent(
+        new CustomEvent("editor-insert-text", { detail: { noteId: openId, text: expanded } })
+      );
       notify("📄 Inserted Template", `${name} → [[${activeNote?.title || openId}]]`, "success");
     } else {
       const today = new Date().toISOString().slice(0, 10);
@@ -170,6 +174,19 @@ export default function CommandPalette({
         run: () => setView("note"),
       },
       {
+        id: "view-canvas",
+        title: "Switch View: Spatial Infinite Canvas",
+        category: "Workspace",
+        run: () => setView("canvas"),
+      },
+      {
+        id: "open-settings",
+        title: "Open Workspace Settings, Themes & CSS Snippets",
+        category: "Settings",
+        shortcut: "Ctrl+,",
+        run: () => onOpenSettings(),
+      },
+      {
         id: "vault-pull",
         title: "Git Pull Vault (local computer git)",
         category: "Git Sync",
@@ -226,7 +243,7 @@ export default function CommandPalette({
           id: "close-tab",
           title: "Close Active Tab",
           category: "Tabs",
-          shortcut: "Ctrl+W",
+          shortcut: "Alt+W",
           run: () => closeTab(openId),
         },
         {

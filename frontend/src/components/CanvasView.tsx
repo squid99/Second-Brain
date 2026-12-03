@@ -28,6 +28,22 @@ const ACCENTS: Record<string, string> = {
   rose: "#fb7185",
 };
 
+// Compute exact border intersection point on a card rectangle pointing toward (tx, ty)
+function rectBorderPoint(n: CanvasNode, tx: number, ty: number): { x: number; y: number } {
+  const cx = n.x + n.width / 2;
+  const cy = n.y + n.height / 2;
+  const dx = tx - cx;
+  const dy = ty - cy;
+  if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) return { x: cx, y: cy };
+  const hw = n.width / 2 + 2;
+  const hh = n.height / 2 + 2;
+  const scale = Math.min(
+    Math.abs(dx) > 0.01 ? hw / Math.abs(dx) : Infinity,
+    Math.abs(dy) > 0.01 ? hh / Math.abs(dy) : Infinity
+  );
+  return { x: cx + dx * scale, y: cy + dy * scale };
+}
+
 export default function CanvasView() {
   const notes = useStore((s) => s.notes);
   const open = useStore((s) => s.open);
@@ -88,13 +104,13 @@ export default function CanvasView() {
     });
   };
 
-  const addTextCard = () => {
+  const addTextCardAt = (wx?: number, wy?: number) => {
     const id = `card_${Date.now()}`;
     const card: CanvasNode = {
       id,
       type: "text",
-      x: Math.round((-pan.x + 220 + Math.random() * 120) / zoom),
-      y: Math.round((-pan.y + 140 + Math.random() * 90) / zoom),
+      x: wx !== undefined ? Math.round(wx) : Math.round((-pan.x + 220 + Math.random() * 120) / zoom),
+      y: wy !== undefined ? Math.round(wy) : Math.round((-pan.y + 140 + Math.random() * 90) / zoom),
       width: 240,
       height: 150,
       color: "violet",
@@ -102,6 +118,7 @@ export default function CanvasView() {
     };
     updateNodes((prev) => [...prev, card]);
   };
+  const addTextCard = () => addTextCardAt();
 
   const addNoteCard = (noteId: string) => {
     if (!noteId) return;
@@ -184,6 +201,14 @@ export default function CanvasView() {
   return (
     <div
       className="canvas-stage"
+      onDoubleClick={(e) => {
+        if (e.target === e.currentTarget) {
+          const rect = e.currentTarget.getBoundingClientRect();
+          const wx = (e.clientX - rect.left - pan.x) / zoom - 120;
+          const wy = (e.clientY - rect.top - pan.y) / zoom - 60;
+          addTextCardAt(wx, wy);
+        }
+      }}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) {
           setPanning(true);
@@ -281,32 +306,51 @@ export default function CanvasView() {
             const a = nodeMap.get(ed.fromNode);
             const b = nodeMap.get(ed.toNode);
             if (!a || !b) return null;
-            const x1 = a.x + a.width / 2;
-            const y1 = a.y + a.height / 2;
-            const x2 = b.x + b.width / 2;
-            const y2 = b.y + b.height / 2;
-            const mx = (x1 + x2) / 2;
-            const my = (y1 + y2) / 2;
+            const acx = a.x + a.width / 2;
+            const acy = a.y + a.height / 2;
+            const bcx = b.x + b.width / 2;
+            const bcy = b.y + b.height / 2;
+            const p1 = rectBorderPoint(a, bcx, bcy);
+            const p2 = rectBorderPoint(b, acx, acy);
+            const cx = (p1.x + p2.x) / 2;
+            const cy = p1.y;
+            // True quadratic Bezier midpoint at t = 0.5
+            const midX = 0.25 * p1.x + 0.5 * cx + 0.25 * p2.x;
+            const midY = 0.25 * p1.y + 0.5 * cy + 0.25 * p2.y;
             return (
               <g key={ed.id}>
                 <path
-                  d={`M ${x1} ${y1} Q ${mx} ${y1}, ${x2} ${y2}`}
+                  d={`M ${p1.x} ${p1.y} Q ${cx} ${cy}, ${p2.x} ${p2.y}`}
                   fill="none"
                   stroke="#22d3ee"
                   strokeWidth={2}
-                  strokeOpacity={0.75}
+                  strokeOpacity={0.82}
                   markerEnd="url(#canvas-arrow)"
                 />
-                <circle
-                  cx={mx}
-                  cy={(y1 + my) / 2}
-                  r={7}
-                  fill="#0c0e17"
-                  stroke="#f87171"
-                  strokeWidth={1.2}
+                <g
                   style={{ cursor: "pointer", pointerEvents: "auto" }}
                   onClick={() => updateEdges((prev) => prev.filter((x) => x.id !== ed.id))}
-                />
+                >
+                  <title>Click to remove connection</title>
+                  <circle
+                    cx={midX}
+                    cy={midY}
+                    r={8}
+                    fill="#0c0e17"
+                    stroke="#f87171"
+                    strokeWidth={1.2}
+                  />
+                  <text
+                    x={midX}
+                    y={midY + 3.5}
+                    textAnchor="middle"
+                    fill="#f87171"
+                    fontSize={10}
+                    fontFamily="sans-serif"
+                  >
+                    ×
+                  </text>
+                </g>
               </g>
             );
           })}
@@ -386,6 +430,17 @@ export default function CanvasView() {
                 <textarea
                   className="canvas-card-textarea"
                   value={n.text || ""}
+                  onMouseUp={(e) => {
+                    const cardEl = e.currentTarget.closest(".canvas-card") as HTMLElement | null;
+                    if (!cardEl) return;
+                    const w = Math.round(cardEl.offsetWidth);
+                    const h = Math.round(cardEl.offsetHeight);
+                    if (Math.abs(w - n.width) > 4 || Math.abs(h - n.height) > 4) {
+                      updateNodes((prev) =>
+                        prev.map((x) => (x.id === n.id ? { ...x, width: w, height: h } : x))
+                      );
+                    }
+                  }}
                   onChange={(e) => {
                     const val = e.target.value;
                     updateNodes((prev) =>

@@ -14,6 +14,7 @@ const THEMES: { id: ThemeId; name: string; desc: string; swatch: string }[] = [
 export function applyThemeAndFont(theme: ThemeId, fontSize: number) {
   document.documentElement.setAttribute("data-theme", theme);
   document.documentElement.style.setProperty("--editor-font-size", `${fontSize}px`);
+  window.dispatchEvent(new CustomEvent("sb-theme-change", { detail: theme }));
 }
 
 export function injectCustomCss(css: string) {

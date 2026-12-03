@@ -2131,6 +2131,78 @@ button, input {
   --border: rgba(15, 23, 42, 0.12);
   --border-strong: rgba(15, 23, 42, 0.22);
 }
+[data-theme="light"] .editor-tabbar,
+[data-theme="light"] .vault-git-bar,
+[data-theme="light"] .find-bar,
+[data-theme="light"] .outline-drawer,
+[data-theme="light"] .props-drawer,
+[data-theme="light"] .history-drawer {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+[data-theme="light"] .editor-tab {
+  background: rgba(15, 23, 42, 0.04);
+  color: #475569;
+}
+[data-theme="light"] .editor-tab.active {
+  background: rgba(109, 40, 217, 0.12);
+  color: #0f172a;
+}
+[data-theme="light"] .switcher-card,
+[data-theme="light"] .graph-settings-popover,
+[data-theme="light"] .hover-preview-card,
+[data-theme="light"] .toast-card,
+[data-theme="light"] .ai-radar-dock,
+[data-theme="light"] .ctx-menu,
+[data-theme="light"] .dataview-box,
+[data-theme="light"] .mermaid-box,
+[data-theme="light"] .canvas-hud,
+[data-theme="light"] .canvas-card {
+  background: rgba(255, 255, 255, 0.96);
+  color: #0f172a;
+  border-color: rgba(15, 23, 42, 0.16);
+}
+[data-theme="light"] .canvas-stage {
+  background-color: #f8fafc;
+  background-image: radial-gradient(rgba(15, 23, 42, 0.18) 1px, transparent 1px);
+}
+[data-theme="light"] .canvas-card-textarea,
+[data-theme="light"] .prop-inline-input,
+[data-theme="light"] .switcher-input,
+[data-theme="light"] .switcher-item-title,
+[data-theme="light"] .dataview-title,
+[data-theme="light"] .hover-preview-head,
+[data-theme="light"] .graph-settings-head,
+[data-theme="light"] .toast-title {
+  color: #0f172a;
+}
+[data-theme="light"] .prop-inline-input {
+  background: #ffffff;
+}
+[data-theme="light"] .markdown-body .katex {
+  color: #0f172a;
+}
+
+/* Keep Find & Replace match clearly highlighted even while focus is inside the Find input */
+.find-active .cm-selectionBackground {
+  background: rgba(34, 211, 238, 0.38) !important;
+}
+
+/* Compact topbar breathing room at 1280px-1440px */
+@media (max-width: 1460px) {
+  .topbar {
+    gap: 6px;
+    padding: 0 8px;
+  }
+  .topbar-center,
+  .topbar-right {
+    gap: 4px;
+  }
+  .topbar .btn {
+    padding: 3px 7px;
+    font-size: 11.5px;
+  }
+}
 
 .settings-section-title {
   font-size: 11px;

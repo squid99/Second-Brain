@@ -141,13 +141,19 @@ export default function RightPanel() {
   }, [fetchConnections]);
 
   useEffect(() => {
-    const unsub = onNoteEvent(() => {
+    const unsub = onNoteEvent((ev) => {
+      if (ev.type === "note.deleted" && ev.payload?.id === openId) {
+        setBacklinks([]);
+        setUnlinked([]);
+        setSimilarHits([]);
+        return;
+      }
       fetchConnections();
     });
     return () => {
       unsub();
     };
-  }, [fetchConnections]);
+  }, [fetchConnections, openId]);
 
   const handleLinkMention = async (sourceNoteId: string) => {
     if (!openNoteTitle) return;

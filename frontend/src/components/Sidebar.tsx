@@ -20,6 +20,8 @@ export default function Sidebar() {
   const openId = useStore((s) => s.openId);
   const bookmarks = useStore((s) => s.bookmarks);
   const toggleBookmark = useStore((s) => s.toggleBookmark);
+  const closeTab = useStore((s) => s.closeTab);
+  const renameTabId = useStore((s) => s.renameTabId);
   const openSecondary = useStore((s) => s.openSecondary);
   const setView = useStore((s) => s.setView);
   const open = useStore((s) => s.open);
@@ -81,6 +83,7 @@ export default function Sidebar() {
       onConfirm: async () => {
         for (const id of selectedIds) {
           await api.remove(id).catch(() => {});
+          closeTab(id);
         }
         await Promise.all([refreshMeta(), loadGraph()]);
         notify("Bulk Moved to Trash", `${selectedIds.length} notes moved to Trash`, "info");
@@ -288,9 +291,9 @@ export default function Sidebar() {
         const newId = folder ? `${folder}/${nextTitle.trim()}` : nextTitle.trim();
         try {
           const renamed = await api.rename(id, newId);
+          renameTabId(id, renamed.id);
           await refreshMeta();
           notify("Renamed note", `[[${currentName}]] → [[${renamed.title}]]`, "success");
-          if (openId === id) open(renamed.id, false);
         } catch (e: any) {
           notify("Could not rename note", e?.message || "Error", "warn");
         }
