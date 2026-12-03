@@ -720,88 +720,88 @@ export default function App() {
             <div className="manual-body">
               {manualTab === "linking" && (
                 <>
-                  <h3 style={{ marginTop: 0, color: "#fff" }}>
-                    5 Easy Ways to Bind One Dot to Another
+                  <h3 style={{ marginTop: 0, color: "var(--text)" }}>
+                    Graph Linking, Physics &amp; Spatial Canvas
                   </h3>
                   <div className="manual-grid">
                     <div className="manual-box">
-                      <h4>1. Shift + Click Any Two Dots</h4>
+                      <h4>1. Shift + Click or 🔗 Connect Dots</h4>
                       <p>
-                        Hold <span className="kbd">Shift</span> and click any source dot on the
-                        graph. A glowing cyan tether line follows your cursor — click any target
-                        dot to bind them immediately!
+                        Hold <span className="kbd">Shift</span> and click a source dot (or toggle{" "}
+                        <strong>🔗 Connect Dots</strong>) to attach a glowing cyan tether — click
+                        any target dot to bind them. Use <span className="kbd">Alt+Click</span> to
+                        pin/unpin a dot.
                       </p>
                     </div>
                     <div className="manual-box">
-                      <h4>2. 🔗 Connect Dots Mode (Graph HUD)</h4>
+                      <h4>2. ⚙ Graph Physics &amp; 🎨 Color Groups</h4>
                       <p>
-                        Click <strong>🔗 Connect Dots</strong> in the top-right of the graph canvas.
-                        Click a source dot, then click a target dot — no keyboard needed.
+                        Click <strong>⚙</strong> in the top-right Graph HUD to tune Repel, Link
+                        Distance, Orphan Pull, and Spacing live, or color-code dots by{" "}
+                        <code>#tag</code> or <code>folder:</code>. Click <strong>📷</strong> for a
+                        high-res PNG snapshot.
                       </p>
                     </div>
                     <div className="manual-box">
-                      <h4>3. Right-Click Any Dot on the Graph</h4>
+                      <h4>3. Spatial Infinite Canvas</h4>
                       <p>
-                        Right-click any node to open the Graph Context Menu: choose{" "}
-                        <strong>🔗 Start Link from Here</strong> or{" "}
-                        <strong>🔗 Bind Open Note → This Dot</strong> in one click.
+                        Switch to <strong>Canvas</strong> in the top bar for a pan-and-zoom
+                        whiteboard. Double-click to drop sticky cards, embed live vault notes,
+                        resize cards, and connect them with arrows (saved as JSON Canvas).
                       </p>
                     </div>
                     <div className="manual-box">
-                      <h4>4. One-Click "+ link" in Right Panel</h4>
+                      <h4>4. Links, Similar &amp; [[Heading]] Autocomplete</h4>
                       <p>
-                        In the top-right <strong>Links</strong> (Unlinked Mentions) or{" "}
-                        <strong>Similar</strong> (Semantic Neighbors) tabs, click{" "}
-                        <strong>+ link</strong> next to any note.
+                        Click <strong>+ link</strong> in the Right Panel's <strong>Links</strong>{" "}
+                        or <strong>Similar</strong> tabs, or type <code>[[</code> /{" "}
+                        <code>[[Note#</code> in the editor for live title, alias, and heading
+                        autocomplete.
                       </p>
                     </div>
                   </div>
-                  <p style={{ color: "var(--text-dim)", fontSize: 12 }}>
-                    <strong>5. Inside the Editor:</strong> Type <code>[[</code> anywhere in the
-                    note body to open live title/alias autocomplete. Selecting a note inserts{" "}
-                    <code>[[Note Title]]</code> and spawns the graph edge on autosave.
-                  </p>
                 </>
               )}
 
               {manualTab === "ai" && (
                 <>
-                  <h3 style={{ marginTop: 0, color: "#fff" }}>
-                    Tracking AI Agents & Autonomous Gardening
+                  <h3 style={{ marginTop: 0, color: "var(--text)" }}>
+                    AI Presence, Security Shield &amp; Local Git Sync
                   </h3>
                   <div className="manual-grid">
                     <div className="manual-box">
-                      <h4>⚡ On-Canvas AI Beacons</h4>
+                      <h4>⚡ On-Canvas Beacons &amp; 📡 Radar</h4>
                       <p>
-                        Whenever an AI agent (<code>claude</code>, <code>antigravity</code>,{" "}
-                        <code>gardener</code>) reads, edits, links, or thinks about a note, a
-                        rotating cyan orbital ring and <code>⚡ agent · action</code> badge appear
-                        directly above that node.
+                        Active AI agents (<code>antigravity</code>, <code>claude</code>,{" "}
+                        <code>gardener</code>) show rotating cyan orbital rings on nodes and live
+                        cards in the bottom-right <strong>AI Presence Radar</strong>. Click any
+                        card to jump the camera to that agent.
                       </p>
                     </div>
                     <div className="manual-box">
-                      <h4>📡 AI Presence Radar Dock</h4>
+                      <h4>🛡 AI Shield, 🔒 Lock &amp; 👁‍🗨 Private</h4>
                       <p>
-                        Located at the bottom-right of the graph canvas. Shows every active AI
-                        agent, what it is doing right now, and which note it is on.{" "}
-                        <strong>Click any agent card</strong> to jump the camera to its position.
+                        Cycle <strong>🛡 AI: Full / Append / Read-Only</strong> in the top bar to
+                        sandbox all MCP agents globally. Use the editor <strong>⋯</strong> menu to
+                        lock notes (<strong>🔒</strong>) or hide them from AI (
+                        <strong>👁‍🗨 Private</strong>).
                       </p>
                     </div>
                     <div className="manual-box">
-                      <h4>🛡 AI Shield, 🔒 Lock & 👁‍🗨 Private</h4>
+                      <h4>✦ Ask AI Co-Pilot &amp; Gardener</h4>
                       <p>
-                        Toggle <strong>🛡 AI: Full / Append / Read-Only</strong> in the top bar to
-                        sandbox all MCP agents globally. Lock individual notes with{" "}
-                        <strong>🔒</strong> (blocks AI overwrites/deletes) or mark them{" "}
-                        <strong>👁‍🗨 Private</strong> (hidden completely from AI).
+                        Use <strong>✦ Ask AI</strong> in the right panel to query your vault with
+                        live citations, or click <strong>✦ Gardener</strong> to weave semantic
+                        links and synthesize ghost notes.
                       </p>
                     </div>
                     <div className="manual-box">
-                      <h4>✦ Ask AI Co-Pilot & Gardener</h4>
+                      <h4>⎇ Local-Git Vault Pull &amp; Push</h4>
                       <p>
-                        Use the <strong>✦ Ask AI</strong> tab in the right panel to query your vault
-                        with live graph citations, or click <strong>✦ Gardener</strong> to weave
-                        semantic links and synthesize unresolved ghost notes.
+                        When your <code>vault/</code> has a local git remote on this computer, use{" "}
+                        <strong>⬇ Pull</strong> (<span className="kbd">Ctrl+Shift+L</span>) and{" "}
+                        <strong>⬆ Push</strong> (<span className="kbd">Ctrl+Shift+U</span>) at the
+                        bottom of the left sidebar. Zero hardcoded URLs or keys.
                       </p>
                     </div>
                   </div>
@@ -810,43 +810,44 @@ export default function App() {
 
               {manualTab === "editor" && (
                 <>
-                  <h3 style={{ marginTop: 0, color: "#fff" }}>
-                    Smart Editor, Properties & Conflict Safety
+                  <h3 style={{ marginTop: 0, color: "var(--text)" }}>
+                    Tabs, Rich Media, Dataview &amp; Workspace Settings
                   </h3>
                   <div className="manual-grid">
                     <div className="manual-box">
-                      <h4>⚙ Clean Body-First Editing</h4>
+                      <h4>Tabs, Split Compare, Bookmarks &amp; Daily</h4>
                       <p>
-                        Raw YAML frontmatter is hidden by default so line 1 starts at your Markdown
-                        heading. Click <strong>⚙ Props</strong> in the editor header to inspect{" "}
-                        <code>aliases</code> and <code>ai_links</code> or toggle Raw YAML.
+                        Double-click tabs to pin (📌), click <strong>◫</strong> in the tab bar to
+                        compare two notes side-by-side, star notes (<strong>★</strong>), or press{" "}
+                        <span className="kbd">Alt+D</span> for today's Daily Note.
                       </p>
                     </div>
                     <div className="manual-box">
-                      <h4>Autocomplete: [[Links]], #Tags & /Slash</h4>
+                      <h4>Attachments, Mermaid, KaTeX &amp; Dataview</h4>
                       <p>
-                        Type <code>[[</code> for note titles/aliases, <code>#</code> for
-                        hierarchical vault tags, or <code>/</code> at the start of a line for{" "}
-                        <code>/h2</code>, <code>/todo</code>, <code>/callout</code>,{" "}
-                        <code>/code</code>, <code>/table</code>, <code>/date</code>, and{" "}
-                        <code>/related</code>.
+                        Paste (<span className="kbd">Ctrl+V</span>) or drop images/PDFs into notes.
+                        Use <code>/mermaid</code>, <code>/math</code>, and <code>/query</code>{" "}
+                        (live Dataview tables), or hover any <code>[[wikilink]]</code> in Preview
+                        to peek at its content.
                       </p>
                     </div>
                     <div className="manual-box">
-                      <h4>Inline Rename & Soft Trash</h4>
+                      <h4>Outline (≡), Find (⌕), Properties &amp; Export</h4>
                       <p>
-                        Click a note's title in the editor header to rename it (automatically
-                        rewriting all <code>[[wikilinks]]</code> across the vault). Deleted notes go
-                        to the <strong>🗑 Trash</strong> drawer in the left sidebar for 1-click
-                        restore.
+                        Toggle <strong>≡</strong> for a clickable Table of Contents,{" "}
+                        <span className="kbd">Ctrl+F</span> for Find &amp; Replace,{" "}
+                        <strong>⋯</strong> for Interactive Properties, Version History diffs,{" "}
+                        <code>.md</code> &amp; PDF export, and <strong>☑</strong> in the sidebar
+                        for bulk tag/trash.
                       </p>
                     </div>
                     <div className="manual-box">
-                      <h4>↺ Version History, Diffs & Merge Safety</h4>
+                      <h4>⚙ Settings, Themes &amp; CSS Snippets</h4>
                       <p>
-                        Every AI or human edit automatically records a snapshot. Click{" "}
-                        <strong>↺</strong> in the editor header to inspect line-by-line diffs and
-                        revert in one click. Simultaneous edits trigger a 409 diff banner.
+                        Press <span className="kbd">Ctrl+,</span> (or click <strong>⚙</strong> in
+                        the top bar) to switch between 4 themes (including{" "}
+                        <strong>Daylight Light</strong>), scale editor font size, and live-edit{" "}
+                        <code>vault/.brain/snippets.css</code>.
                       </p>
                     </div>
                   </div>
@@ -855,8 +856,8 @@ export default function App() {
 
               {manualTab === "shortcuts" && (
                 <>
-                  <h3 style={{ marginTop: 0, color: "#fff" }}>
-                    Keyboard Shortcuts & Visual Legend
+                  <h3 style={{ marginTop: 0, color: "var(--text)" }}>
+                    Keyboard Shortcuts &amp; Visual Legend
                   </h3>
                   <div className="manual-grid">
                     <div className="manual-box">
