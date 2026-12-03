@@ -550,7 +550,8 @@ export default function GraphView() {
       out.height = srcCanvas.height;
       const ctx = out.getContext("2d");
       if (!ctx) return;
-      ctx.fillStyle = "#07080d";
+      ctx.fillStyle =
+        document.documentElement.getAttribute("data-theme") === "light" ? "#f8fafc" : "#07080d";
       ctx.fillRect(0, 0, out.width, out.height);
       ctx.drawImage(srcCanvas, 0, 0);
       const url = out.toDataURL("image/png");

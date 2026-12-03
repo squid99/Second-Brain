@@ -216,8 +216,15 @@ export default function Editor({
         view.dispatch({ changes: { from: pos, to: pos, insert: `\n${detail.text}` } });
         view.focus();
       } else {
-        setContent((cur) => cur + `\n${detail.text}`);
-        setDirty(true);
+        setContent((cur) => {
+          const next = cur + `\n${detail.text}`;
+          void api.saveContent(noteId, next, baseHashRef.current).then((saved) => {
+            setNote(saved);
+            setBaseHash(saved.hash);
+            setDirty(false);
+          }).catch(() => {});
+          return next;
+        });
       }
     };
     window.addEventListener("editor-insert-text", onInsert);
@@ -1034,6 +1041,16 @@ export default function Editor({
           {note.last_editor === "ai" && (
             <span className="badge ai" title="Last AI Editor">
               ai:{note.agent || "agent"}
+            </span>
+          )}
+          {note.protected && (
+            <span className="badge" style={{ color: "var(--cyan)", borderColor: "var(--cyan)" }} title="Locked against AI overwrites">
+              🔒 locked
+            </span>
+          )}
+          {note.private && (
+            <span className="badge" style={{ color: "var(--amber)", borderColor: "var(--amber)" }} title="Private — hidden from AI agents">
+              👁‍🗨 private
             </span>
           )}
           {note.tags.map((t) => (

@@ -308,9 +308,9 @@ export default function Sidebar() {
     if (newId === noteId) return;
     try {
       const moved = await api.rename(noteId, newId);
+      renameTabId(noteId, moved.id);
       await Promise.all([refreshMeta(), loadGraph()]);
       notify("Moved note", `[[${moved.title}]] → ${cleanFolder || "root"}/`, "success");
-      if (openId === noteId) open(moved.id, false);
     } catch (e: any) {
       notify("Move failed", e?.message || "Error", "warn");
     }
@@ -326,10 +326,10 @@ export default function Sidebar() {
       onConfirm: async () => {
         try {
           await api.remove(id);
+          closeTab(id);
           await refreshMeta();
           fetchTrash();
           notify("Moved to Trash", `[[${name}]]`, "info");
-          if (openId === id) open(null, false);
         } catch (e: any) {
           notify("Could not delete note", e?.message || "Error", "warn");
         }

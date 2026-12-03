@@ -283,7 +283,24 @@ export const useStore = create<State>((set, get) => ({
   },
   refreshMeta: async () => {
     const [notes, tree, tags] = await Promise.all([api.notes(), api.tree(), api.tags()]);
-    set({ notes, tree, tags });
+    const valid = new Set(notes.map((n) => n.id));
+    const s = get();
+    const cleanTabs = s.openTabs.filter((id) => valid.has(id));
+    const cleanPinned = s.pinnedTabs.filter((id) => valid.has(id));
+    const cleanBookmarks = s.bookmarks.filter((id) => valid.has(id));
+    if (cleanTabs.length !== s.openTabs.length) saveList("sb_tabs", cleanTabs);
+    if (cleanPinned.length !== s.pinnedTabs.length) saveList("sb_pinned_tabs", cleanPinned);
+    if (cleanBookmarks.length !== s.bookmarks.length) saveList("sb_bookmarks", cleanBookmarks);
+    set({
+      notes,
+      tree,
+      tags,
+      openTabs: cleanTabs,
+      pinnedTabs: cleanPinned,
+      bookmarks: cleanBookmarks,
+      openId: s.openId && valid.has(s.openId) ? s.openId : cleanTabs[0] ?? null,
+      secondaryNoteId: s.secondaryNoteId && valid.has(s.secondaryNoteId) ? s.secondaryNoteId : null,
+    });
   },
   applyDelta: (d) => {
     const { graph } = get();

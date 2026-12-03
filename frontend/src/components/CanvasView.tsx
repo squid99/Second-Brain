@@ -71,6 +71,14 @@ export default function CanvasView() {
   const saveTimerRef = useRef<number | undefined>(undefined);
 
   useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setLinkFromId(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  useEffect(() => {
     api
       .getCanvas()
       .then((res) => {
