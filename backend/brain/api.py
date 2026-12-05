@@ -5,6 +5,7 @@ import asyncio
 import base64
 import contextlib
 import datetime
+import hmac
 import logging
 import mimetypes
 import os
@@ -160,11 +161,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         origin = request.headers.get("origin")
         if origin and origin.rstrip("/") not in allowed_origins:
             return JSONResponse({"detail": f"Origin '{origin}' is not authorized to access Second Brain."}, status_code=403)
-        # If BRAIN_REQUIRE_TOKEN=1 is set, require Authorization: Bearer <token> or X-Brain-Token on /api/*
-        if os.environ.get("BRAIN_REQUIRE_TOKEN") == "1" and request.url.path.startswith("/api/"):
+        # If BRAIN_REQUIRE_TOKEN=1 is set, require Authorization: Bearer <token> or X-Brain-Token on /api/* (except /api/health)
+        if os.environ.get("BRAIN_REQUIRE_TOKEN") == "1" and request.url.path.startswith("/api/") and request.url.path != "/api/health":
             auth = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
             tok = auth or request.headers.get("x-brain-token", "").strip()
-            if tok != svc.secret_token:
+            if not hmac.compare_digest(tok, svc.secret_token):
                 return JSONResponse({"detail": "Invalid or missing BRAIN_TOKEN."}, status_code=401)
         return await call_next(request)
 
@@ -556,8 +557,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise ValueError("Git is not installed on this computer.")
         if not (s.vault / ".git").exists():
             raise ValueError("vault/ is not a git repository on this computer. Run 'git init' inside vault/ to enable sync.")
+        env = dict(os.environ)
+        env["GIT_TERMINAL_PROMPT"] = "0"
         kwargs: dict[str, Any] = {
             "cwd": str(s.vault),
+            "env": env,
             "capture_output": True,
             "text": True,
             "timeout": timeout,
@@ -602,7 +606,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if res.returncode != 0:
             err_msg = (res.stderr or res.stdout or "git pull failed").strip()
             raise ValueError(err_msg.splitlines()[-1] if err_msg else "git pull failed")
-        # Reload any newly pulled or deleted markdown notes into the live index
+        # Reload any newly pulled or deleted markdown notes into the live index & search store
         with svc.lock:
             existing_ids = set(svc.index.notes.keys())
             disk_ids: set[str] = set()
@@ -612,8 +616,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     disk_ids.add(rel[:-3])
             for removed in existing_ids - disk_ids:
                 svc.index.remove(removed)
+                store.enqueue_remove(removed)
             svc.load_all()
-        summary = (res.stdout or "Already up to date.").strip().splitlines()[-1]
+            for nid, title, body, h in svc.snapshot_for_index():
+                store.enqueue_upsert(nid, title, body, h)
+        out_lines = [ln for ln in (res.stdout or "").strip().splitlines() if ln.strip()]
+        summary = out_lines[-1] if out_lines else "Already up to date."
         return {"ok": True, "summary": summary, "branch": st.get("branch", "")}
 
     @app.post("/api/vault/git/push")
@@ -623,6 +631,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         st = vault_git_status()
         if not st.get("available"):
             raise ValueError(st.get("reason") or "Local vault git remote is not configured on this computer.")
+        # Never accidentally push secret.token or sqlite index if vault/.gitignore is missing
+        gi = s.vault / ".gitignore"
+        if not gi.exists():
+            gi.write_text(".brain/secret.token\n.brain/index.db*\n.brain/tauri-backend.log\n.trash/\n", encoding="utf-8")
         add_res = _run_vault_git(["add", "-A"])
         if add_res.returncode != 0:
             raise ValueError((add_res.stderr or "git add failed").strip())
@@ -681,14 +693,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         clean = filename.removeprefix("attachments/").lstrip("/")
         target = (attach_dir / clean).resolve()
         if attach_dir not in target.parents or not target.is_file():
-            # Fallback: allow image stored anywhere inside vault (still strictly inside s.vault)
-            alt = (s.vault / filename).resolve()
-            if s.vault.resolve() in alt.parents and alt.is_file():
-                target = alt
-            else:
-                return JSONResponse({"detail": "attachment not found"}, 404)
+            return JSONResponse({"detail": "attachment not found"}, 404)
+        if target.suffix.lower() not in _ALLOWED_ATTACH_EXT:
+            return JSONResponse({"detail": "forbidden attachment type"}, 403)
         media_type, _ = mimetypes.guess_type(str(target))
-        return FileResponse(target, media_type=media_type or "application/octet-stream")
+        headers = {"X-Content-Type-Options": "nosniff"}
+        if target.suffix.lower() in (".svg", ".pdf"):
+            headers["Content-Security-Policy"] = "sandbox"
+        return FileResponse(target, media_type=media_type or "application/octet-stream", headers=headers)
 
     # ---------- spatial JSON Canvas whiteboard (vault/.brain/canvas.json) ----------
     @app.get("/api/canvas")
@@ -705,7 +717,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"nodes": [], "edges": []}
 
     @app.put("/api/canvas")
-    def save_canvas(body: CanvasPayload):
+    def save_canvas(body: CanvasPayload, c: Ctx = Depends(ctx)):
+        if c.actor.kind == "ai":
+            svc._check_ai_write(c, None, is_append=False, action="save_canvas")
         import json as _json
         p = s.vault / ".brain" / "canvas.json"
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -747,6 +761,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # ---------- websocket ----------
     @app.websocket("/ws")
     async def ws(sock: WebSocket, since: int | None = None):
+        origin = sock.headers.get("origin")
+        if origin and origin.rstrip("/") not in allowed_origins:
+            await sock.close(code=4403)
+            return
+        if os.environ.get("BRAIN_REQUIRE_TOKEN") == "1":
+            tok = (
+                sock.query_params.get("token", "").strip()
+                or sock.headers.get("authorization", "").removeprefix("Bearer ").strip()
+                or sock.headers.get("x-brain-token", "").strip()
+            )
+            if not hmac.compare_digest(tok, svc.secret_token):
+                await sock.close(code=4401)
+                return
         await sock.accept()
         q = bus.subscribe()
         try:

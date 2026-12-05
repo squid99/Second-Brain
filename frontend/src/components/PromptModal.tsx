@@ -7,10 +7,14 @@ export default function PromptModal() {
   const [val, setVal] = useState("");
 
   useEffect(() => {
-    if (dialog) {
-      setVal(dialog.defaultValue ?? "");
-    }
-  }, [dialog]);
+    if (!dialog) return;
+    setVal(dialog.defaultValue ?? "");
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeDialog();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [dialog, closeDialog]);
 
   if (!dialog) return null;
 

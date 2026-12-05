@@ -1831,7 +1831,7 @@ button, input {
 }
 
 @media print {
-  body, html, .app {
+  body, html, .app, .app-shell {
     background: #ffffff !important;
     color: #111827 !important;
     height: auto !important;

@@ -81,11 +81,19 @@ def mask_code(body: str) -> str:
     return CODE_RE.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), body)
 
 
+_MEDIA_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".pdf", ".mp3", ".wav", ".mp4")
+
+
 def extract_links(body: str) -> list[str]:
     seen, out = set(), []
     for m in LINK_RE.finditer(mask_code(body)):
         t = m.group(1).strip()
-        if t and t.lower() not in seen:
+        if not t:
+            continue
+        # Skip embedded media files (![[image.png]], ![[doc.pdf]]) so they don't spawn ghost nodes
+        if m.group(0).startswith("!") and t.lower().endswith(_MEDIA_EXTS):
+            continue
+        if t.lower() not in seen:
             seen.add(t.lower())
             out.append(t)
     return out

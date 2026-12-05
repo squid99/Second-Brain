@@ -7,8 +7,23 @@ import rehypeHighlight from "rehype-highlight";
 import mermaid from "mermaid";
 import "highlight.js/styles/github-dark.css";
 import "katex/dist/katex.min.css";
-import { api } from "../api";
+import { api, API_BASE, encPath } from "../api";
 import { useStore } from "../store";
+
+function safeDecode(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+}
+
+function sanitizeSvg(svg: string): string {
+  return svg
+    .replace(/<script[\s\S]*?<\/script>/gi, "")
+    .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(/javascript:/gi, "");
+}
 
 let mermaidInitialized = false;
 function ensureMermaid() {
@@ -18,7 +33,7 @@ function ensureMermaid() {
     startOnLoad: false,
     suppressErrorRendering: true,
     theme: "dark",
-    securityLevel: "loose",
+    securityLevel: "strict",
     fontFamily: "Inter, system-ui, sans-serif",
     themeVariables: {
       darkMode: true,
@@ -82,7 +97,7 @@ function MermaidBlock({ code }: { code: string }) {
       </div>
       <div
         className="mermaid-svg"
-        dangerouslySetInnerHTML={{ __html: svg }}
+        dangerouslySetInnerHTML={{ __html: sanitizeSvg(svg) }}
       />
     </div>
   );
@@ -433,7 +448,7 @@ function TranscludeEmbed({ targetSpec }: { targetSpec: string }) {
   }, [target, heading, isMedia]);
 
   if (isMedia) {
-    const mediaUrl = `/api/attachments/${encodeURIComponent(target.replace(/^attachments\//i, ""))}`;
+    const mediaUrl = `${API_BASE}/attachments/${encPath(target.replace(/^attachments\//i, ""))}`;
     if (isImage) {
       return (
         <span className="media-embed-wrap">
@@ -445,7 +460,7 @@ function TranscludeEmbed({ targetSpec }: { targetSpec: string }) {
     if (isPdf) {
       return (
         <span className="media-embed-wrap">
-          <iframe src={mediaUrl} title={target} className="preview-pdf" />
+          <iframe src={mediaUrl} title={target} className="preview-pdf" sandbox="allow-same-origin" />
           <span className="media-caption">📄 {target}</span>
         </span>
       );
@@ -553,10 +568,10 @@ export default function Preview({
         rehypePlugins={[rehypeKatex, rehypeHighlight]}
         urlTransform={urlTransform}
         components={{
-          h1: ({ children }) => <h1 id={extractText(children).toLowerCase().replace(/[^a-z0-9]+/g, "-")}>{children}</h1>,
-          h2: ({ children }) => <h2 id={extractText(children).toLowerCase().replace(/[^a-z0-9]+/g, "-")}>{children}</h2>,
-          h3: ({ children }) => <h3 id={extractText(children).toLowerCase().replace(/[^a-z0-9]+/g, "-")}>{children}</h3>,
-          h4: ({ children }) => <h4 id={extractText(children).toLowerCase().replace(/[^a-z0-9]+/g, "-")}>{children}</h4>,
+          h1: ({ children }) => <h1 id={extractText(children).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-")}>{children}</h1>,
+          h2: ({ children }) => <h2 id={extractText(children).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-")}>{children}</h2>,
+          h3: ({ children }) => <h3 id={extractText(children).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-")}>{children}</h3>,
+          h4: ({ children }) => <h4 id={extractText(children).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-")}>{children}</h4>,
           pre: ({ children }) => {
             const child = React.isValidElement(children) ? children : null;
             const cls = String((child?.props as any)?.className || "");
@@ -608,11 +623,11 @@ export default function Preview({
           },
           a: ({ href, children }) => {
             if (href && href.startsWith("transclude:")) {
-              const spec = decodeURIComponent(href.slice("transclude:".length));
+              const spec = safeDecode(href.slice("transclude:".length));
               return <TranscludeEmbed targetSpec={spec} />;
             }
             if (href && href.startsWith("wikilink:")) {
-              const target = decodeURIComponent(href.slice("wikilink:".length));
+              const target = safeDecode(href.slice("wikilink:".length));
               const exists = knownSet.has(target.toLowerCase());
               return (
                 <WikilinkWithHover href={href} target={target} exists={exists}>

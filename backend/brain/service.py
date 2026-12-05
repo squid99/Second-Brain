@@ -141,7 +141,10 @@ class VaultService:
 
     def snapshot_for_index(self) -> list[tuple[str, str, str, str]]:
         with self.lock:
-            return [(n.id, n.title, n.body, n.hash) for n in self.index.notes.values()]
+            return [
+                (n.id, n.title, "" if self.is_private(n) else _PRIVATE_BLOCK_RE.sub("", n.body), n.hash)
+                for n in self.index.notes.values()
+            ]
 
     def folders(self) -> list[str]:
         out = []
@@ -157,10 +160,11 @@ class VaultService:
             nid = validate_id(note_id)
         except ValueError:
             raise NotFound(note_id)
-        n = self.index.get(nid) or self.index.get(self.index.resolve(nid) or "")
-        if not n:
-            raise NotFound(note_id)
-        return n
+        with self.lock:
+            n = self.index.get(nid) or self.index.get(self.index.resolve(nid) or "")
+            if not n:
+                raise NotFound(note_id)
+            return n
 
     def full(self, n: ParsedNote, for_ai: bool = False) -> dict:
         d = n.summary()
@@ -262,7 +266,8 @@ class VaultService:
                 self.store.enqueue_remove(old.id)
             if new:
                 self.index.upsert(new)
-                self.store.enqueue_upsert(new.id, new.title, new.body, new.hash)
+                idx_body = "" if self.is_private(new) else _PRIVATE_BLOCK_RE.sub("", new.body)
+                self.store.enqueue_upsert(new.id, new.title, idx_body, new.hash)
         after = self.index.graph_state()
         titles = {i: n["title"] for i, n in {**before[0], **after[0]}.items()}
         events: list[tuple[str, dict]] = list(extra_events or [])
@@ -348,6 +353,10 @@ class VaultService:
                     else:
                         new_body = body
             if frontmatter:
+                if ctx.actor.kind == "ai":
+                    for sec_key in ("protected", "private"):
+                        if sec_key in frontmatter:
+                            raise Forbidden(f"AI agent '{ctx.actor.name}' cannot modify '{sec_key}' protection flag.")
                 fm.update(frontmatter)
             fm = self._stamp(fm, new_body, ctx, old, create=False)
             new = self._write(old.id, compose(fm, new_body))
@@ -363,7 +372,13 @@ class VaultService:
         lines = doc_body.splitlines()
         start_idx: int | None = None
         level = explicit_hashes if explicit_hashes > 0 else 2
+        in_fence = False
         for i, line in enumerate(lines):
+            if line.strip().startswith("```"):
+                in_fence = not in_fence
+                continue
+            if in_fence:
+                continue
             m = re.match(r"^(#{1,6})\s+(.*?)\s*$", line)
             if m and m.group(2).strip().lower() == clean_target.lower():
                 if explicit_hashes == 0 or len(m.group(1)) == explicit_hashes:
@@ -378,7 +393,13 @@ class VaultService:
             return (base + "\n\n" if base.strip() else "") + f"{hdr_prefix} {clean_target}\n{patch_clean}\n"
 
         end_idx = len(lines)
+        in_fence = False
         for j in range(start_idx + 1, len(lines)):
+            if lines[j].strip().startswith("```"):
+                in_fence = not in_fence
+                continue
+            if in_fence:
+                continue
             m = re.match(r"^(#{1,6})\s+", lines[j])
             if m and len(m.group(1)) <= level:
                 end_idx = j
@@ -422,6 +443,7 @@ class VaultService:
 
     def restore(self, ctx: Ctx, trash_id: str) -> dict:
         with self.lock:
+            self._check_ai_write(ctx, None, is_append=False, action="restore")
             src = self.trash / (Path(trash_id).name + ".md")
             if not src.exists():
                 raise NotFound(trash_id)

@@ -29,9 +29,16 @@ const BUILTIN_TEMPLATES: { name: string; body: string }[] = [
   },
 ];
 
+function localDateStr(d = new Date()): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
 function expandTemplate(raw: string, title: string): string {
   const now = new Date();
-  const date = now.toISOString().slice(0, 10);
+  const date = localDateStr(now);
   const time = now.toTimeString().slice(0, 5);
   return raw
     .replace(/\{\{\s*date\s*\}\}/gi, date)
@@ -41,7 +48,7 @@ function expandTemplate(raw: string, title: string): string {
 
 export async function openOrCreateDailyNote() {
   const { open, refreshMeta, notify } = useStore.getState();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDateStr();
   const targetId = `Daily/${today}`;
   try {
     const resolved = await api.resolve(targetId);

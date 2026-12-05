@@ -275,6 +275,7 @@ export const useStore = create<State>((set, get) => ({
         if (saved.pinned) {
           merged.fx = saved.x;
           merged.fy = saved.y;
+          (merged as any)._explicitPin = true;
         }
       }
       return merged;

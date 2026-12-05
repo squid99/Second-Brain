@@ -148,7 +148,8 @@ class Brain:
                 return
             if not await self._healthy():
                 if self._spawned:
-                    raise BrainError(f"Backend at {BRAIN_API} is still unreachable. See vault/.brain/backend.log.")
+                    # Allow re-spawning if a previously started backend was closed/restarted
+                    self._spawned = False
                 self._spawned = True
                 self._spawn_backend()
                 deadline = time.monotonic() + HEALTH_TIMEOUT_S

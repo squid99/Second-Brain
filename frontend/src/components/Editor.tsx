@@ -157,10 +157,12 @@ export default function Editor({
   const inFlightRef = useRef(false);
   const dirtyRef = useRef(false);
   const baseHashRef = useRef("");
+  const latestContentRef = useRef("");
   const saveTimerRef = useRef<number | undefined>(undefined);
 
   dirtyRef.current = dirty;
   baseHashRef.current = baseHash;
+  latestContentRef.current = content;
 
   useEffect(() => {
     if (workspaceView === "split" && mode === "split") {
@@ -240,7 +242,6 @@ export default function Editor({
 
   useEffect(() => {
     let active = true;
-    clearTimeout(saveTimerRef.current);
     setConflictNote(null);
     setDirty(false);
     setRenaming(false);
@@ -255,11 +256,30 @@ export default function Editor({
         setTitleDraft(n.title);
       })
       .catch(() => {});
-    if (historyOpen) fetchHistory();
     return () => {
       active = false;
+      clearTimeout(saveTimerRef.current);
+      // Flush any unsaved edits immediately before switching away from this note
+      if (dirtyRef.current && latestContentRef.current) {
+        void api.saveContent(noteId, latestContentRef.current, baseHashRef.current).catch(() => {});
+      }
     };
-  }, [noteId, historyOpen, fetchHistory]);
+  }, [noteId]);
+
+  useEffect(() => {
+    if (historyOpen) fetchHistory();
+  }, [historyOpen, noteId, fetchHistory]);
+
+  useEffect(() => {
+    const onUnload = () => {
+      if (dirtyRef.current && latestContentRef.current) {
+        clearTimeout(saveTimerRef.current);
+        void api.saveContent(noteId, latestContentRef.current, baseHashRef.current).catch(() => {});
+      }
+    };
+    window.addEventListener("beforeunload", onUnload);
+    return () => window.removeEventListener("beforeunload", onUnload);
+  }, [noteId]);
 
   const performSave = useCallback(
     async (fullRaw: string, hashToUse?: string) => {
@@ -269,19 +289,24 @@ export default function Editor({
         const saved = await api.saveContent(noteId, fullRaw, hashToUse);
         setNote(saved);
         setBaseHash(saved.hash);
-        setDirty(false);
+        // Only clear dirty if user hasn't typed newer changes while save was in flight
+        if (latestContentRef.current === fullRaw) {
+          setDirty(false);
+        }
         setConflictNote(null);
         if (historyOpen) fetchHistory();
-      } catch (err) {
+      } catch (err: any) {
         if (err instanceof ApiError && err.status === 409 && err.data?.current) {
           setConflictNote(err.data.current as Note);
+        } else {
+          notify("Save failed", err?.message || "Could not reach backend", "warn");
         }
       } finally {
         inFlightRef.current = false;
         setSaving(false);
       }
     },
-    [noteId, historyOpen, fetchHistory]
+    [noteId, historyOpen, fetchHistory, notify]
   );
 
   const { head: yamlHead, body: mdBody } = useMemo(
@@ -459,7 +484,7 @@ export default function Editor({
           level: m[1].length,
           text,
           lineIndex: idx + 1,
-          slug: text.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+          slug: text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-"),
         });
       }
     });
@@ -818,7 +843,7 @@ export default function Editor({
   const handleReplaceAll = () => {
     if (!findQuery || findMatches.length === 0) return;
     const escaped = findQuery.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const nextEditor = editorValue.replace(new RegExp(escaped, "gi"), replaceQuery);
+    const nextEditor = editorValue.replace(new RegExp(escaped, "gi"), () => replaceQuery);
     onChange(nextEditor);
     notify("Replaced matches", `Replaced ${findMatches.length} occurrences`, "success");
   };
@@ -1463,6 +1488,7 @@ export default function Editor({
             }}
           >
             <CodeMirror
+              key={noteId}
               value={editorValue}
               height="100%"
               theme={isLightTheme ? "light" : "dark"}

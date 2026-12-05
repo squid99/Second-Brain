@@ -10,11 +10,13 @@ import numpy as np
 
 from .embeddings import EmbeddingProvider, l2norm
 
-TOKEN = re.compile(r"[a-z0-9\u00c0-\u024f]+")
+TOKEN = re.compile(r"[^\W_]+", re.UNICODE)
 
 
 def tokens(text: str) -> list[str]:
-    return TOKEN.findall(text.lower())
+    # Normalize Turkish dotted/dotless I before lowercasing so 'İstanbul' doesn't split on U+0307
+    norm = text.replace("İ", "i").replace("I", "ı").lower().replace("\u0307", "")
+    return TOKEN.findall(norm)
 
 
 class TfidfEmbedder(EmbeddingProvider):

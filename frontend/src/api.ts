@@ -6,8 +6,9 @@ export class ApiError extends Error {
   }
 }
 
-const enc = (id: string) => id.split("/").map(encodeURIComponent).join("/");
-const API_BASE =
+export const encPath = (id: string) => id.split("/").map(encodeURIComponent).join("/");
+const enc = encPath;
+export const API_BASE =
   typeof location !== "undefined" &&
   (location.hostname === "tauri.localhost" || location.protocol === "tauri:")
     ? "http://127.0.0.1:8765/api"

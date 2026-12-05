@@ -437,10 +437,14 @@ export default function GraphView() {
     return () => ro.disconnect();
   }, []);
 
-  // Configure force physics for spacious, non-overlapping layout
+  const physicsInitRef = useRef(false);
+
+  // Configure force physics cleanly without shaking or spinning the map on clicks/deletes
   useEffect(() => {
     const fg = fgRef.current;
     if (!fg) return;
+    // Disable default d3 center-of-mass shift so deleting or clicking a dot never jerks the rest of the map
+    fg.d3Force("center", null as any);
     const charge = fg.d3Force("charge") as any;
     if (charge && typeof charge.strength === "function") {
       charge.strength(physics.charge);
@@ -459,10 +463,17 @@ export default function GraphView() {
     }
     fg.d3Force("collide", makeCollisionForce(physics.collisionPadding) as any);
     fg.d3Force("gravity", makeGravityForce(physics.orphanGravity) as any);
-    fg.d3ReheatSimulation();
-  }, [graphVersion, localDepth, physics]);
+    if (physicsInitRef.current) {
+      fg.d3ReheatSimulation();
+    } else {
+      physicsInitRef.current = true;
+    }
+  }, [physics]);
 
-  // Build filtered graphData keeping exact same node objects so force positions persist
+  // Only tie graphData to openId when Local Ego-Graph mode (1-Hop / 2-Hop) is active — clicking a dot in Global mode NEVER restarts physics!
+  const localScopeId = localDepth > 0 ? openId : null;
+
+  // Build filtered graphData keeping exact same node objects so force positions stay rock-solid still
   const { graphData, neighbors, hopMap } = useMemo(() => {
     const fullAdj = new Map<string, Set<string>>();
     for (const l of graph.links) {
@@ -475,9 +486,9 @@ export default function GraphView() {
     }
 
     const hops = new Map<string, number>();
-    if (localDepth > 0 && openId) {
-      const q: [string, number][] = [[openId, 0]];
-      hops.set(openId, 0);
+    if (localDepth > 0 && localScopeId) {
+      const q: [string, number][] = [[localScopeId, 0]];
+      hops.set(localScopeId, 0);
       while (q.length > 0) {
         const [cur, d] = q.shift()!;
         if (d >= localDepth) continue;
@@ -509,7 +520,7 @@ export default function GraphView() {
         const nt = createdById.get(n.id);
         if (nt !== undefined && nt > cutoffTs) continue;
       }
-      if (localDepth > 0 && openId && !hops.has(n.id)) continue;
+      if (localDepth > 0 && localScopeId && !hops.has(n.id)) continue;
       if (!filters.ghosts && n.ghost) continue;
       if (!filters.orphans && n.degree === 0) continue;
       if (filters.author !== "all" && !n.ghost && n.author !== filters.author) continue;
@@ -539,7 +550,7 @@ export default function GraphView() {
     }
 
     return { graphData: { nodes, links }, neighbors: nb, hopMap: hops };
-  }, [graph, graphVersion, notes, filters, localDepth, openId, timePct]);
+  }, [graph, graphVersion, notes, filters, localDepth, localScopeId, timePct]);
 
   // Camera glide when focusTick changes
   useEffect(() => {
@@ -622,11 +633,16 @@ export default function GraphView() {
     for (const n of graph.nodes) {
       n.fx = undefined;
       n.fy = undefined;
+      (n as any)._explicitPin = false;
     }
     setPinnedCount(0);
-    fgRef.current?.d3ReheatSimulation();
-    notify("Unpinned all dots", "Force simulation resumed", "info");
-  }, [graph.nodes, notify]);
+    persistLayoutSoon();
+    notify("Unpinned all dots", "Nodes released", "info");
+  }, [graph.nodes, notify, persistLayoutSoon]);
+
+  useEffect(() => {
+    syncPinnedCount();
+  }, [graphVersion, syncPinnedCount]);
 
   const bindNotes = useCallback(
     async (sourceId: string, targetNode: GraphNode) => {
@@ -2143,7 +2159,7 @@ export default function GraphView() {
         onLinkRightClick={handleLinkRightClick}
         onNodeDragEnd={(node: any) => {
           const n = node as GraphNode & { _explicitPin?: boolean };
-          // Release node on drop so linked dots pull each other elastically (only stay pinned if explicitly pinned via Alt+Click / menu)
+          // Release node on drop so linked dots pull each other elastically without shaking the whole map
           if (n._explicitPin) {
             n.fx = n.x;
             n.fy = n.y;
@@ -2151,14 +2167,13 @@ export default function GraphView() {
             n.fx = undefined;
             n.fy = undefined;
           }
-          fgRef.current?.d3ReheatSimulation();
           syncPinnedCount();
           persistLayoutSoon();
         }}
         onEngineStop={persistLayoutSoon}
-        d3AlphaDecay={0.018}
-        d3VelocityDecay={0.28}
-        cooldownTicks={240}
+        d3AlphaDecay={0.045}
+        d3VelocityDecay={0.38}
+        cooldownTicks={80}
       />
     </div>
   );
