@@ -507,6 +507,8 @@ class VaultService:
 
     def remove_link(self, ctx: Ctx, note_id: str, target: str) -> dict:
         target = target.strip()
+        if target.lower().startswith("ghost:"):
+            target = target[6:].strip()
         if not target:
             raise ValueError("target required")
         with self.lock:
@@ -539,10 +541,39 @@ class VaultService:
             body = LINK_RE.sub(strip_inline, body)
             if not body.endswith("\n"):
                 body += "\n"
-            fm = self._stamp(dict(n.fm), body, ctx, n, create=False)
+            fm_raw = dict(n.fm)
+            ai_links = as_list(fm_raw.get("ai_links"))
+            if ai_links:
+                cleaned_ai = [a for a in ai_links if not matches(a)]
+                if cleaned_ai:
+                    fm_raw["ai_links"] = cleaned_ai
+                else:
+                    fm_raw.pop("ai_links", None)
+            fm = self._stamp(fm_raw, body, ctx, n, create=False)
             new = self._write(n.id, compose(fm, body))
             self._commit(ctx, [(n, new)])
             return self.full(new)
+
+    def delete_ghost(self, ctx: Ctx, ghost_title: str) -> dict:
+        target = ghost_title.strip()
+        if target.lower().startswith("ghost:"):
+            target = target[6:].strip()
+        if not target:
+            raise ValueError("ghost title required")
+        with self.lock:
+            tid = self.index.target_id(target)
+            referrers = [
+                n for n in list(self.index.notes.values())
+                if any(
+                    t.strip().lower() == target.lower() or self.index.target_id(t) == tid
+                    for t in n.links
+                )
+            ]
+            updated_ids: list[str] = []
+            for ref in referrers:
+                self.remove_link(ctx, ref.id, target)
+                updated_ids.append(ref.id)
+            return {"ok": True, "ghost": target, "updated_notes": updated_ids, "count": len(updated_ids)}
 
     def set_tags(self, ctx: Ctx, note_id: str, tags: list[str], add: bool) -> dict:
         with self.lock:

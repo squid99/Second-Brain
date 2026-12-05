@@ -46,6 +46,8 @@ export const api = {
   removeTags: (id: string, tags: string[]) => req<Note>("DELETE", `/notes/${enc(id)}/tags`, { tags }),
   link: (id: string, target: string, context?: string) => req<Note>("POST", `/notes/${enc(id)}/links`, { target, context }),
   unlink: (id: string, target: string) => req<Note>("DELETE", `/notes/${enc(id)}/links`, { target }),
+  deleteGhost: (title: string) =>
+    req<{ ok: boolean; ghost: string; updated_notes: string[]; count: number }>("DELETE", `/ghosts/${enc(title)}`),
   backlinks: (id: string) => req<{ backlinks: LinkRef[]; unlinked: LinkRef[] }>("GET", `/notes/${enc(id)}/backlinks`),
   similar: (id: string) => req<SearchHit[]>("GET", `/notes/${enc(id)}/similar?limit=6`),
   resolve: (title: string) => req<{ id: string | null }>("GET", `/resolve?title=${encodeURIComponent(title)}`),

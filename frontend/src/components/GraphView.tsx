@@ -240,6 +240,15 @@ interface NodeCtxMenu {
   node: GraphNode;
 }
 
+interface LinkCtxMenu {
+  x: number;
+  y: number;
+  sourceId: string;
+  targetId: string;
+  sourceTitle: string;
+  targetTitle: string;
+}
+
 export default function GraphView() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const fgRef = useRef<ForceGraphMethods | undefined>(undefined);
@@ -298,6 +307,8 @@ export default function GraphView() {
   const [linkSourceId, setLinkSourceId] = useState<string | null>(null);
   const [mouseGraphPos, setMouseGraphPos] = useState<{ x: number; y: number } | null>(null);
   const [nodeMenu, setNodeMenu] = useState<NodeCtxMenu | null>(null);
+  const [linkMenu, setLinkMenu] = useState<LinkCtxMenu | null>(null);
+  const [hoverLinkKey, setHoverLinkKey] = useState<string | null>(null);
 
   // Shortest-path highlighter, pinned nodes tracker, and Time-Travel slider (100 = live, 1..99 = historical percentage)
   const [pathNodes, setPathNodes] = useState<string[] | null>(null);
@@ -313,11 +324,13 @@ export default function GraphView() {
   const agents = useStore((s) => s.agents);
   const openId = useStore((s) => s.openId);
   const open = useStore((s) => s.open);
+  const closeTab = useStore((s) => s.closeTab);
   const focus = useStore((s) => s.focus);
   const focusId = useStore((s) => s.focusId);
   const focusTick = useStore((s) => s.focusTick);
   const notify = useStore((s) => s.notify);
   const refreshMeta = useStore((s) => s.refreshMeta);
+  const loadGraph = useStore((s) => s.loadGraph);
   const openDialog = useStore((s) => s.openDialog);
   const [seedingStarter, setSeedingStarter] = useState(false);
 
@@ -343,10 +356,14 @@ export default function GraphView() {
 
   // Close right-click menu on outside click or Escape
   useEffect(() => {
-    const onClick = () => setNodeMenu(null);
+    const onClick = () => {
+      setNodeMenu(null);
+      setLinkMenu(null);
+    };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setNodeMenu(null);
+        setLinkMenu(null);
         setLinkSourceId(null);
         setLinkMode(false);
         setPathNodes(null);
@@ -694,10 +711,38 @@ export default function GraphView() {
   const handleNodeRightClick = useCallback((node: any, event: MouseEvent) => {
     event.preventDefault();
     const n = node as GraphNode;
-    const clampedX = Math.max(8, Math.min(event.clientX, window.innerWidth - 235));
-    const clampedY = Math.max(8, Math.min(event.clientY, window.innerHeight - 310));
+    const clampedX = Math.max(8, Math.min(event.clientX, window.innerWidth - 245));
+    const clampedY = Math.max(8, Math.min(event.clientY, window.innerHeight - 360));
+    setLinkMenu(null);
     setNodeMenu({ x: clampedX, y: clampedY, node: n });
   }, []);
+
+  const handleLinkRightClick = useCallback(
+    (link: any, event: MouseEvent) => {
+      event.preventDefault();
+      const l = link as GraphLink;
+      const srcId = idOf(l.source);
+      const tgtId = idOf(l.target);
+      const srcNode = graph.nodes.find((x) => x.id === srcId);
+      const tgtNode = graph.nodes.find((x) => x.id === tgtId);
+      const srcTitle = srcNode?.title || srcId.replace(/^ghost:/, "").split("/").pop() || srcId;
+      const tgtTitle = tgtNode?.ghost
+        ? tgtId.replace(/^ghost:/, "")
+        : tgtNode?.title || tgtId.replace(/^ghost:/, "").split("/").pop() || tgtId;
+      const clampedX = Math.max(8, Math.min(event.clientX, window.innerWidth - 260));
+      const clampedY = Math.max(8, Math.min(event.clientY, window.innerHeight - 130));
+      setNodeMenu(null);
+      setLinkMenu({
+        x: clampedX,
+        y: clampedY,
+        sourceId: srcId,
+        targetId: tgtId,
+        sourceTitle: srcTitle,
+        targetTitle: tgtTitle,
+      });
+    },
+    [graph.nodes]
+  );
 
   // Exact pointer hitbox: always computed LIVE from current (n.x, n.y) so moving a dot never leaves a stale hitbox behind
   const paintNodePointerArea = useCallback(
@@ -1158,11 +1203,12 @@ export default function GraphView() {
       const animStart = linkAnims.get(key);
       const isAnimating = animStart !== undefined && now - animStart < ANIM.link;
       const isPathEdge = pathEdgeSet.has(key);
+      const isHoverLink = hoverLinkKey === key;
 
       const connectedToHover = hoverId !== null && (sId === hoverId || tId === hoverId);
       const connectedToOpen = openId !== null && (sId === openId || tId === openId);
       const dimmed =
-        (hoverId !== null && !connectedToHover && !isAnimating) ||
+        (hoverId !== null && !connectedToHover && !isAnimating && !isHoverLink) ||
         (pathEdgeSet.size > 0 && !isPathEdge);
 
       ctx.save();
@@ -1189,7 +1235,9 @@ export default function GraphView() {
         ctx.fill();
       } else {
         const isAI = l.by === "ai";
-        ctx.strokeStyle = isPathEdge
+        ctx.strokeStyle = isHoverLink
+          ? "rgba(248, 113, 113, 0.95)"
+          : isPathEdge
           ? "rgba(251, 191, 36, 0.92)"
           : isAI
           ? connectedToHover
@@ -1257,7 +1305,34 @@ export default function GraphView() {
 
       ctx.restore();
     },
-    [hoverId, openId, pathEdgeSet]
+    [hoverId, hoverLinkKey, openId, pathEdgeSet]
+  );
+
+  // Exact curved pointer hitbox for connections so right-clicking any link line hits cleanly
+  const paintLinkPointerArea = useCallback(
+    (link: any, color: string, ctx: CanvasRenderingContext2D, globalScale: number) => {
+      const l = link as GraphLink;
+      const src = l.source as GraphNode;
+      const tgt = l.target as GraphNode;
+      if (typeof src.x !== "number" || typeof tgt.x !== "number") return;
+      const sx = src.x;
+      const sy = src.y ?? 0;
+      const tx = tgt.x;
+      const ty = tgt.y ?? 0;
+      const dx = tx - sx;
+      const dy = ty - sy;
+      if (Math.hypot(dx, dy) < 1) return;
+      const curvature = 0.14;
+      const cx = (sx + tx) / 2 - dy * curvature;
+      const cy = (sy + ty) / 2 + dx * curvature;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = Math.max(6, 11 / Math.sqrt(Math.max(0.25, globalScale)));
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.quadraticCurveTo(cx, cy, tx, ty);
+      ctx.stroke();
+    },
+    []
   );
 
   const linkSourceTitle = useMemo(() => {
@@ -1919,6 +1994,133 @@ export default function GraphView() {
           >
             <span>Copy [[Wikilink]]</span>
           </div>
+
+          {nodeMenu.node.ghost ? (
+            <div
+              className="ctx-item danger"
+              onClick={async () => {
+                const ghostTitle = nodeMenu.node.id.replace(/^ghost:/, "");
+                setNodeMenu(null);
+                try {
+                  const res = await api.deleteGhost(ghostTitle);
+                  await Promise.all([refreshMeta(), loadGraph()]);
+                  notify(
+                    "🗑 Deleted Ghost Dot",
+                    `Removed [[${ghostTitle}]] from ${res.count} note(s)`,
+                    "info"
+                  );
+                } catch (e: any) {
+                  notify("Could not delete ghost", e?.message || "Error", "warn");
+                }
+              }}
+            >
+              <span>🗑 Delete Ghost Dot</span>
+            </div>
+          ) : (
+            <>
+              {(nodeMenu.node.degree || 0) > 0 && (
+                <div
+                  className="ctx-item danger"
+                  onClick={async () => {
+                    const n = nodeMenu.node;
+                    setNodeMenu(null);
+                    try {
+                      const touched = graph.links.filter(
+                        (l) => idOf(l.source) === n.id || idOf(l.target) === n.id
+                      );
+                      for (const l of touched) {
+                        const sId = idOf(l.source);
+                        const tId = idOf(l.target);
+                        if (sId.startsWith("ghost:")) continue;
+                        const tNode = graph.nodes.find((x) => x.id === tId);
+                        const tTitle = tNode?.ghost
+                          ? tId.replace(/^ghost:/, "")
+                          : tNode?.title || tId.split("/").pop() || tId;
+                        await api.unlink(sId, tTitle).catch(() => {});
+                      }
+                      await Promise.all([refreshMeta(), loadGraph()]);
+                      notify(
+                        "✕ Disconnected Dot",
+                        `Removed ${touched.length} connection(s) from [[${n.title}]]`,
+                        "info"
+                      );
+                    } catch (e: any) {
+                      notify("Disconnect failed", e?.message || "Error", "warn");
+                    }
+                  }}
+                >
+                  <span>✕ Disconnect All ({nodeMenu.node.degree})</span>
+                </div>
+              )}
+              <div
+                className="ctx-item danger"
+                onClick={() => {
+                  const n = nodeMenu.node;
+                  setNodeMenu(null);
+                  openDialog({
+                    mode: "confirm",
+                    title: "Move Note to Trash",
+                    message: `Move "${n.title}" to vault/.trash/? You can restore it anytime from the Trash drawer.`,
+                    confirmLabel: "Move to Trash",
+                    danger: true,
+                    onConfirm: async () => {
+                      try {
+                        await api.remove(n.id);
+                        closeTab(n.id);
+                        await Promise.all([refreshMeta(), loadGraph()]);
+                        notify("Moved to Trash", `[[${n.title}]]`, "info");
+                      } catch (e: any) {
+                        notify("Delete failed", e?.message || "Error", "warn");
+                      }
+                    },
+                  });
+                }}
+              >
+                <span>🗑 Move Note to Trash</span>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Right-click context menu directly on any graph connection (edge) */}
+      {linkMenu && (
+        <div
+          className="ctx-menu"
+          style={{ left: linkMenu.x, top: linkMenu.y }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div
+            style={{
+              padding: "4px 10px 6px",
+              fontSize: 10.5,
+              color: "var(--text-faint)",
+              borderBottom: "1px solid var(--border)",
+              marginBottom: 4,
+            }}
+          >
+            [[{linkMenu.sourceTitle}]] → [[{linkMenu.targetTitle}]]
+          </div>
+          <div
+            className="ctx-item danger"
+            onClick={async () => {
+              const lm = linkMenu;
+              setLinkMenu(null);
+              try {
+                await api.unlink(lm.sourceId, lm.targetTitle);
+                await Promise.all([refreshMeta(), loadGraph()]);
+                notify(
+                  "✕ Deleted Connection",
+                  `[[${lm.sourceTitle}]] ✕ [[${lm.targetTitle}]]`,
+                  "info"
+                );
+              } catch (e: any) {
+                notify("Could not delete connection", e?.message || "Error", "warn");
+              }
+            }}
+          >
+            <span>✕ Delete Connection</span>
+          </div>
         </div>
       )}
 
@@ -1933,9 +2135,12 @@ export default function GraphView() {
         nodeCanvasObject={paintNode}
         nodePointerAreaPaint={paintNodePointerArea}
         linkCanvasObject={paintLink}
+        linkPointerAreaPaint={paintLinkPointerArea}
         onNodeHover={(node: any) => setHoverId(node ? (node as GraphNode).id : null)}
+        onLinkHover={(link: any) => setHoverLinkKey(link ? linkKey(link as GraphLink) : null)}
         onNodeClick={handleNodeClick}
         onNodeRightClick={handleNodeRightClick}
+        onLinkRightClick={handleLinkRightClick}
         onNodeDragEnd={(node: any) => {
           const n = node as GraphNode & { _explicitPin?: boolean };
           // Release node on drop so linked dots pull each other elastically (only stay pinned if explicitly pinned via Alt+Click / menu)

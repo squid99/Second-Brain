@@ -409,6 +409,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         with svc.lock:
             return {"id": svc.index.resolve(title)}
 
+    @app.delete("/api/ghosts/{ghost_title:path}")
+    def delete_ghost(ghost_title: str, c: Ctx = Depends(ctx)):
+        return svc.delete_ghost(c, ghost_title)
+
     @app.get("/api/graph")
     def graph():
         with svc.lock:
