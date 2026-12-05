@@ -1206,11 +1206,11 @@ export default function GraphView() {
       const dist = Math.hypot(dx, dy);
       if (dist < 1) return;
 
-      const curvature = 0.14;
+      // Single clean straight line between connected dots
       const mx = (sx + tx) / 2;
       const my = (sy + ty) / 2;
-      const cx = mx - dy * curvature;
-      const cy = my + dx * curvature;
+      const cx = mx;
+      const cy = my;
 
       const sId = idOf(l.source);
       const tId = idOf(l.target);
@@ -1326,7 +1326,7 @@ export default function GraphView() {
     [hoverId, hoverLinkKey, openId, pathEdgeSet, agentsByNode]
   );
 
-  // Exact curved pointer hitbox for connections so right-clicking any link line hits cleanly
+  // Exact straight-line pointer hitbox for connections so right-clicking any link line hits cleanly
   const paintLinkPointerArea = useCallback(
     (link: any, color: string, ctx: CanvasRenderingContext2D, globalScale: number) => {
       const l = link as GraphLink;
@@ -1337,17 +1337,12 @@ export default function GraphView() {
       const sy = src.y ?? 0;
       const tx = tgt.x;
       const ty = tgt.y ?? 0;
-      const dx = tx - sx;
-      const dy = ty - sy;
-      if (Math.hypot(dx, dy) < 1) return;
-      const curvature = 0.14;
-      const cx = (sx + tx) / 2 - dy * curvature;
-      const cy = (sy + ty) / 2 + dx * curvature;
+      if (Math.hypot(tx - sx, ty - sy) < 1) return;
       ctx.strokeStyle = color;
       ctx.lineWidth = Math.max(6, 11 / Math.sqrt(Math.max(0.25, globalScale)));
       ctx.beginPath();
       ctx.moveTo(sx, sy);
-      ctx.quadraticCurveTo(cx, cy, tx, ty);
+      ctx.lineTo(tx, ty);
       ctx.stroke();
     },
     []
@@ -2126,6 +2121,13 @@ export default function GraphView() {
               setLinkMenu(null);
               try {
                 await api.unlink(lm.sourceId, lm.targetTitle);
+                // If a reverse connection also exists on this single line, unlink it too so the line disappears cleanly
+                const hasReverse = graph.links.some(
+                  (l) => idOf(l.source) === lm.targetId && idOf(l.target) === lm.sourceId
+                );
+                if (hasReverse && !lm.targetId.startsWith("ghost:")) {
+                  await api.unlink(lm.targetId, lm.sourceTitle).catch(() => {});
+                }
                 await Promise.all([refreshMeta(), loadGraph()]);
                 notify(
                   "✕ Deleted Connection",
