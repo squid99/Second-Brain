@@ -1302,17 +1302,19 @@ export default function GraphView() {
         ctx.closePath();
         ctx.fill();
 
-        if (!dimmed && (isAI || connectedToHover || isPathEdge)) {
+        // Only show moving signal dots when an AI agent is actively using this connection (within the last 12s)
+        const nowEpoch = Date.now();
+        const agentUsingEdge =
+          (agentsByNode.get(sId)?.some((ag) => nowEpoch - new Date(ag.ts).getTime() < 12000) ?? false) ||
+          (agentsByNode.get(tId)?.some((ag) => nowEpoch - new Date(ag.ts).getTime() < 12000) ?? false);
+
+        if (!dimmed && agentUsingEdge) {
           let hash = 0;
           for (let i = 0; i < key.length; i++) hash = (hash * 31 + key.charCodeAt(i)) | 0;
-          const phase = ((now * 0.00028 + Math.abs(hash) * 0.13) % 1 + 1) % 1;
+          const phase = ((now * 0.00055 + Math.abs(hash) * 0.13) % 1 + 1) % 1;
           const [px, py] = quadBezier(sx, sy, cx, cy, tx, ty, phase);
-          const dotR = (connectedToHover || isPathEdge ? 2.2 : 1.5) / Math.sqrt(globalScale);
-          ctx.fillStyle = isPathEdge
-            ? "#fbbf24"
-            : isAI
-            ? "rgba(221, 214, 254, 0.72)"
-            : "rgba(94, 234, 212, 0.75)";
+          const dotR = 2.1 / Math.sqrt(globalScale);
+          ctx.fillStyle = "rgba(34, 211, 238, 0.9)";
           ctx.beginPath();
           ctx.arc(px, py, dotR, 0, Math.PI * 2);
           ctx.fill();
@@ -1321,7 +1323,7 @@ export default function GraphView() {
 
       ctx.restore();
     },
-    [hoverId, hoverLinkKey, openId, pathEdgeSet]
+    [hoverId, hoverLinkKey, openId, pathEdgeSet, agentsByNode]
   );
 
   // Exact curved pointer hitbox for connections so right-clicking any link line hits cleanly
