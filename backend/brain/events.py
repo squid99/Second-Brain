@@ -11,7 +11,8 @@ from pathlib import Path
 
 from .vault import now_iso
 
-RING = 1000
+RING = 200
+SUB_QUEUE_MAX = 100
 
 
 @dataclass(frozen=True)
@@ -105,8 +106,19 @@ class EventBus:
             subs = list(self._subs)
         loop = self.loop
         if loop and not loop.is_closed():
+            def _push(q: asyncio.Queue, item: dict) -> None:
+                if q.full():
+                    try:
+                        q.get_nowait()
+                    except asyncio.QueueEmpty:
+                        pass
+                try:
+                    q.put_nowait(item)
+                except asyncio.QueueFull:
+                    pass
+
             for q in subs:
-                loop.call_soon_threadsafe(q.put_nowait, ev)
+                loop.call_soon_threadsafe(_push, q, ev)
         return ev
 
     def recent(self, limit: int = 100, since: int | None = None) -> list[dict]:
@@ -115,7 +127,7 @@ class EventBus:
         return evs[-limit:] if limit else evs
 
     def subscribe(self) -> asyncio.Queue:
-        q: asyncio.Queue = asyncio.Queue()
+        q: asyncio.Queue = asyncio.Queue(maxsize=SUB_QUEUE_MAX)
         with self._lock:
             self._subs.add(q)
         return q

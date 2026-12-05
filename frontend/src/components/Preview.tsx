@@ -4,7 +4,6 @@ import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import rehypeHighlight from "rehype-highlight";
-import mermaid from "mermaid";
 import "highlight.js/styles/github-dark.css";
 import "katex/dist/katex.min.css";
 import { api, API_BASE, encPath } from "../api";
@@ -25,29 +24,33 @@ function sanitizeSvg(svg: string): string {
     .replace(/javascript:/gi, "");
 }
 
-let mermaidInitialized = false;
-function ensureMermaid() {
-  if (mermaidInitialized) return;
-  mermaidInitialized = true;
-  mermaid.initialize({
-    startOnLoad: false,
-    suppressErrorRendering: true,
-    theme: "dark",
-    securityLevel: "strict",
-    fontFamily: "Inter, system-ui, sans-serif",
-    themeVariables: {
-      darkMode: true,
-      background: "#0c0e17",
-      primaryColor: "#161a2b",
-      primaryTextColor: "#e2e8f0",
-      primaryBorderColor: "#a78bfa",
-      lineColor: "#22d3ee",
-      secondaryColor: "#101320",
-      tertiaryColor: "#1e2235",
-      edgeLabelBackground: "#0c0e17",
-      nodeTextColor: "#f8fafc",
-    },
-  });
+let mermaidModPromise: Promise<typeof import("mermaid")> | null = null;
+async function getMermaid() {
+  if (!mermaidModPromise) {
+    mermaidModPromise = import("mermaid").then((mod) => {
+      mod.default.initialize({
+        startOnLoad: false,
+        suppressErrorRendering: true,
+        theme: "dark",
+        securityLevel: "strict",
+        fontFamily: "Inter, system-ui, sans-serif",
+        themeVariables: {
+          darkMode: true,
+          background: "#0c0e17",
+          primaryColor: "#161a2b",
+          primaryTextColor: "#e2e8f0",
+          primaryBorderColor: "#a78bfa",
+          lineColor: "#22d3ee",
+          secondaryColor: "#101320",
+          tertiaryColor: "#1e2235",
+          edgeLabelBackground: "#0c0e17",
+          nodeTextColor: "#f8fafc",
+        },
+      });
+      return mod;
+    });
+  }
+  return (await mermaidModPromise).default;
 }
 
 function MermaidBlock({ code }: { code: string }) {
@@ -63,10 +66,9 @@ function MermaidBlock({ code }: { code: string }) {
       setErr(null);
       return;
     }
-    ensureMermaid();
     const renderId = `mmd_${uid}_${Date.now()}`;
-    mermaid
-      .render(renderId, trimmed)
+    getMermaid()
+      .then((mermaid) => mermaid.render(renderId, trimmed))
       .then((res) => {
         if (!active) return;
         setSvg(res.svg);
@@ -220,8 +222,18 @@ function DataviewQueryBlock({ query }: { query: string }) {
   );
 }
 
-// Hover [[Wikilink]] Page Preview Popover (cached)
+// Hover [[Wikilink]] Page Preview Popover (bounded LRU max 30 entries)
+const HOVER_CACHE_MAX = 30;
 const hoverPreviewCache = new Map<string, { title: string; folder: string; author: string; excerpt: string }>();
+
+function setHoverCache(key: string, val: { title: string; folder: string; author: string; excerpt: string }) {
+  if (hoverPreviewCache.has(key)) hoverPreviewCache.delete(key);
+  hoverPreviewCache.set(key, val);
+  if (hoverPreviewCache.size > HOVER_CACHE_MAX) {
+    const oldest = hoverPreviewCache.keys().next().value;
+    if (oldest !== undefined) hoverPreviewCache.delete(oldest);
+  }
+}
 
 function WikilinkWithHover({
   href,
@@ -261,7 +273,7 @@ function WikilinkWithHover({
           author: n.author,
           excerpt: n.body.replace(/\s+/g, " ").trim().slice(0, 260),
         };
-        hoverPreviewCache.set(key, info);
+        setHoverCache(key, info);
         setCard(info);
       } catch {
         // ignore

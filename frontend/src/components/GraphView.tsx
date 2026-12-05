@@ -2146,7 +2146,7 @@ export default function GraphView() {
         height={size.height}
         graphData={graphData}
         backgroundColor="rgba(0,0,0,0)"
-        autoPauseRedraw={false}
+        autoPauseRedraw={true}
         onRenderFramePre={paintClusters}
         nodeCanvasObject={paintNode}
         nodePointerAreaPaint={paintNodePointerArea}

@@ -746,6 +746,65 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         p.write_text(body.css[:100_000], encoding="utf-8")
         return {"ok": True, "bytes": len(body.css)}
 
+    # ---------- built-in Streamable HTTP MCP endpoint (/mcp) — zero extra Python processes ----------
+    _MCP_TOOLS = [
+        {"name": "search_notes", "description": "Hybrid semantic + keyword search across the Second Brain vault", "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}, "limit": {"type": "integer", "default": 8}}, "required": ["query"]}},
+        {"name": "read_note", "description": "Read a note by ID or title", "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}},
+        {"name": "list_notes", "description": "List all non-private notes in the vault", "inputSchema": {"type": "object", "properties": {}}},
+        {"name": "create_note", "description": "Create a new note in the vault", "inputSchema": {"type": "object", "properties": {"title": {"type": "string"}, "folder": {"type": "string", "default": ""}, "body": {"type": "string", "default": ""}, "tags": {"type": "array", "items": {"type": "string"}}}, "required": ["title"]}},
+        {"name": "update_note", "description": "Update or append to an existing note", "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}, "body": {"type": "string"}, "mode": {"type": "string", "default": "append"}, "heading": {"type": "string"}}, "required": ["id", "body"]}},
+        {"name": "link_notes", "description": "Link one note to another with a [[wikilink]]", "inputSchema": {"type": "object", "properties": {"source_id": {"type": "string"}, "target": {"type": "string"}}, "required": ["source_id", "target"]}},
+        {"name": "log_thought", "description": "Publish an AI thought pulse to the live graph", "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}, "related": {"type": "array", "items": {"type": "string"}}}, "required": ["text"]}},
+    ]
+
+    @app.post("/mcp")
+    async def mcp_streamable_http(request: Request):
+        payload = await request.json()
+        req_id = payload.get("id")
+        method = payload.get("method", "")
+        params = payload.get("params") or {}
+        agent_name = request.headers.get("x-agent-name", "mcp-http").strip() or "mcp-http"
+        c = Ctx.make(Actor("ai", agent_name), source="mcp")
+
+        if method == "initialize":
+            return {"jsonrpc": "2.0", "id": req_id, "result": {"protocolVersion": "2025-03-26", "capabilities": {"tools": {}}, "serverInfo": {"name": "second-brain-http", "version": VERSION}}}
+        if method == "notifications/initialized":
+            return JSONResponse({}, status_code=202)
+        if method == "tools/list":
+            return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": _MCP_TOOLS}}
+        if method == "tools/call":
+            tname = params.get("name", "")
+            args = params.get("arguments") or {}
+            try:
+                if tname == "search_notes":
+                    res = store.search(str(args.get("query", "")), "hybrid", int(args.get("limit", 8)))
+                    with svc.lock:
+                        res = [h for h in res if not (h["id"] in svc.index.notes and svc.is_private(svc.index.notes[h["id"]]))]
+                elif tname == "read_note":
+                    n = svc.require(str(args.get("id", "")))
+                    if svc.is_private(n):
+                        raise Forbidden("Note is marked private.")
+                    res = svc.full(n, for_ai=True)
+                elif tname == "list_notes":
+                    with svc.lock:
+                        res = [n.summary() for n in svc.index.notes.values() if not svc.is_private(n)]
+                elif tname == "create_note":
+                    res = svc.create(c, str(args.get("title", "")), str(args.get("folder", "")), str(args.get("body", "")), list(args.get("tags") or []))
+                elif tname == "update_note":
+                    res = svc.update(c, str(args.get("id", "")), body=str(args.get("body", "")), mode=str(args.get("mode", "append")), heading=args.get("heading"))
+                elif tname == "link_notes":
+                    res = svc.add_link(c, str(args.get("source_id", "")), str(args.get("target", "")))
+                elif tname == "log_thought":
+                    bus.publish("agent.thought", c, {"text": str(args.get("text", ""))[:4000], "related": list(args.get("related") or [])[:20]})
+                    res = {"ok": True}
+                else:
+                    return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Unknown tool: {tname}"}}
+                import json as _json
+                return {"jsonrpc": "2.0", "id": req_id, "result": {"content": [{"type": "text", "text": _json.dumps(res, ensure_ascii=False)}]}}
+            except Exception as e:
+                return {"jsonrpc": "2.0", "id": req_id, "result": {"isError": True, "content": [{"type": "text", "text": str(e)}]}}
+        return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Unsupported method: {method}"}}
+
     @app.post("/api/telemetry")
     def telemetry(body: Telemetry, c: Ctx = Depends(ctx)):
         if body.type not in ("agent.thought", "agent.session"):

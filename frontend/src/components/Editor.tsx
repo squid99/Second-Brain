@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import CodeMirror from "@uiw/react-codemirror";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
-import { languages } from "@codemirror/language-data";
 import { autocompletion, CompletionContext } from "@codemirror/autocomplete";
 import {
   Decoration,
@@ -791,7 +790,7 @@ export default function Editor({
 
   const extensions = useMemo(
     () => [
-      markdown({ base: markdownLanguage, codeLanguages: languages }),
+      markdown({ base: markdownLanguage }),
       EditorView.lineWrapping,
       wikilinkPlugin,
       clickHandler,

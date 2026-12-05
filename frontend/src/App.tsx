@@ -1,16 +1,19 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { useStore } from "./store";
 import type { AIPolicy } from "./types";
 import GraphView from "./components/GraphView";
-import CanvasView from "./components/CanvasView";
 import Editor from "./components/Editor";
 import Sidebar from "./components/Sidebar";
 import RightPanel from "./components/RightPanel";
 import QuickSwitcher from "./components/QuickSwitcher";
-import CommandPalette, { openOrCreateDailyNote } from "./components/CommandPalette";
-import SettingsModal, { applyThemeAndFont, injectCustomCss, type ThemeId } from "./components/SettingsModal";
+import { openOrCreateDailyNote } from "./components/CommandPalette";
+import { applyThemeAndFont, injectCustomCss, type ThemeId } from "./components/SettingsModal";
 import PromptModal from "./components/PromptModal";
+
+const CanvasView = lazy(() => import("./components/CanvasView"));
+const CommandPalette = lazy(() => import("./components/CommandPalette"));
+const SettingsModal = lazy(() => import("./components/SettingsModal"));
 
 type DragTarget = "left" | "right" | "split" | null;
 type ManualTab = "linking" | "ai" | "editor" | "shortcuts";
@@ -410,7 +413,11 @@ export default function App() {
         )}
 
         <main className="center-stage" ref={centerRef}>
-          {view === "canvas" && <CanvasView />}
+          {view === "canvas" && (
+            <Suspense fallback={<div style={{ padding: 20, color: "var(--text-dim)" }}>Loading Canvas…</div>}>
+              <CanvasView />
+            </Suspense>
+          )}
           {(view === "graph" || view === "split") && (
             <div
               className="pane-graph"
@@ -604,14 +611,20 @@ export default function App() {
 
       {switcher && <QuickSwitcher />}
       {paletteOpen && (
-        <CommandPalette
-          onCycleAiPolicy={cycleAiPolicy}
-          onRunGardener={handleRunGardener}
-          onOpenCapture={() => setCaptureOpen(true)}
-          onOpenSettings={() => setSettingsOpen(true)}
-        />
+        <Suspense fallback={null}>
+          <CommandPalette
+            onCycleAiPolicy={cycleAiPolicy}
+            onRunGardener={handleRunGardener}
+            onOpenCapture={() => setCaptureOpen(true)}
+            onOpenSettings={() => setSettingsOpen(true)}
+          />
+        </Suspense>
       )}
-      {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
+      {settingsOpen && (
+        <Suspense fallback={null}>
+          <SettingsModal onClose={() => setSettingsOpen(false)} />
+        </Suspense>
+      )}
       <PromptModal />
 
       {/* Quick Capture Modal */}

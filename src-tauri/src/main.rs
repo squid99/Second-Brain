@@ -6,14 +6,18 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tauri::Manager;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
 
 struct BackendProcess(Mutex<Option<Child>>);
+struct HibernateFlag(AtomicBool);
 
 fn brain_port() -> u16 {
     std::env::var("BRAIN_PORT")
@@ -239,6 +243,64 @@ fn main() {
             let port = brain_port();
             let child = spawn_python_backend(&root, port);
             app.manage(BackendProcess(Mutex::new(child)));
+            app.manage(HibernateFlag(AtomicBool::new(false)));
+
+            // Native System Tray with WebView2 Hibernate (reclaims ~150-250 MB RAM while keeping MCP alive)
+            let show_item = MenuItem::with_id(app, "show", "Show Second Brain", true, None::<&str>)?;
+            let hib_item = MenuItem::with_id(app, "hibernate", "Hibernate UI (Free WebView RAM)", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "Quit (Stop Port 8765)", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show_item, &hib_item, &quit_item])?;
+
+            let mut tray_builder = TrayIconBuilder::new()
+                .tooltip("Second Brain")
+                .menu(&menu)
+                .on_menu_event(|app_handle, event| match event.id.as_ref() {
+                    "show" => {
+                        if let Some(h) = app_handle.try_state::<HibernateFlag>() {
+                            h.0.store(false, Ordering::SeqCst);
+                        }
+                        if let Some(win) = app_handle.get_webview_window("main") {
+                            let _ = win.show();
+                            let _ = win.set_focus();
+                        } else if let Ok(win) = WebviewWindowBuilder::new(
+                            app_handle,
+                            "main",
+                            WebviewUrl::App("index.html".into()),
+                        )
+                        .title("Second Brain — Human + AI Neural Knowledge Graph")
+                        .inner_size(1440.0, 900.0)
+                        .min_inner_size(1024.0, 680.0)
+                        .center()
+                        .build()
+                        {
+                            let _ = win.show();
+                            let _ = win.set_focus();
+                        }
+                    }
+                    "hibernate" => {
+                        if let Some(h) = app_handle.try_state::<HibernateFlag>() {
+                            h.0.store(true, Ordering::SeqCst);
+                        }
+                        if let Some(win) = app_handle.get_webview_window("main") {
+                            let _ = win.destroy();
+                        }
+                    }
+                    "quit" => {
+                        if let Some(h) = app_handle.try_state::<HibernateFlag>() {
+                            h.0.store(false, Ordering::SeqCst);
+                        }
+                        if let Some(state) = app_handle.try_state::<BackendProcess>() {
+                            shutdown_backend(&state);
+                        }
+                        app_handle.exit(0);
+                    }
+                    _ => {}
+                });
+            if let Some(icon) = app.default_window_icon() {
+                tray_builder = tray_builder.icon(icon.clone());
+            }
+            let _ = tray_builder.build(app);
+
             if let Some(win) = app.get_webview_window("main") {
                 let _ = win.show();
                 let _ = win.set_focus();
@@ -250,22 +312,37 @@ fn main() {
                 event,
                 tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed
             ) {
-                if let Some(state) = window.try_state::<BackendProcess>() {
-                    shutdown_backend(&state);
+                let is_hibernating = window
+                    .try_state::<HibernateFlag>()
+                    .map(|h| h.0.load(Ordering::SeqCst))
+                    .unwrap_or(false);
+                if !is_hibernating {
+                    if let Some(state) = window.try_state::<BackendProcess>() {
+                        shutdown_backend(&state);
+                    }
                 }
             }
         })
         .build(tauri::generate_context!())
         .expect("error while building Second Brain Tauri application");
 
-    app.run(|app_handle, event| {
-        if matches!(
-            event,
-            tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
-        ) {
+    app.run(|app_handle, event| match event {
+        tauri::RunEvent::ExitRequested { api, .. } => {
+            let is_hibernating = app_handle
+                .try_state::<HibernateFlag>()
+                .map(|h| h.0.load(Ordering::SeqCst))
+                .unwrap_or(false);
+            if is_hibernating {
+                api.prevent_exit();
+            } else if let Some(state) = app_handle.try_state::<BackendProcess>() {
+                shutdown_backend(&state);
+            }
+        }
+        tauri::RunEvent::Exit => {
             if let Some(state) = app_handle.try_state::<BackendProcess>() {
                 shutdown_backend(&state);
             }
         }
+        _ => {}
     });
 }

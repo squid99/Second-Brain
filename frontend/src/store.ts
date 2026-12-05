@@ -13,6 +13,25 @@ export const idOf = (x: string | GraphNode) => (typeof x === "string" ? x : x.id
 
 export function animate(id: string, patch: Partial<NodeAnim>) {
   nodeAnims.set(id, { ...(nodeAnims.get(id) ?? {}), ...patch });
+  // Prune expired entries periodically so animation maps never grow unboundedly
+  if (nodeAnims.size > 40) {
+    const now = performance.now();
+    for (const [k, a] of nodeAnims) {
+      const alive =
+        (a.read && now - a.read < ANIM.read) ||
+        (a.write && now - a.write < ANIM.write) ||
+        (a.born && now - a.born < ANIM.born) ||
+        (a.search && now - a.search < ANIM.search) ||
+        (a.thought && now - a.thought < ANIM.thought);
+      if (!alive) nodeAnims.delete(k);
+    }
+  }
+  if (linkAnims.size > 40) {
+    const now = performance.now();
+    for (const [k, ts] of linkAnims) {
+      if (now - ts >= ANIM.link) linkAnims.delete(k);
+    }
+  }
 }
 
 export type View = "graph" | "split" | "note" | "canvas";
