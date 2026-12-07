@@ -322,6 +322,7 @@ export default function GraphView() {
   const notes = useStore((s) => s.notes);
   const filters = useStore((s) => s.filters);
   const agents = useStore((s) => s.agents);
+  const activityLen = useStore((s) => s.activity.length);
   const openId = useStore((s) => s.openId);
   const open = useStore((s) => s.open);
   const closeTab = useStore((s) => s.closeTab);
@@ -333,6 +334,50 @@ export default function GraphView() {
   const loadGraph = useStore((s) => s.loadGraph);
   const openDialog = useStore((s) => s.openDialog);
   const [seedingStarter, setSeedingStarter] = useState(false);
+
+  // Smart wake-on-AI & wake-on-interaction redraw: full 60fps during AI activity, hover, linking, or state changes; sleeps only when truly idle or hidden
+  const [animWake, setAnimWake] = useState(true);
+  const [docHidden, setDocHidden] = useState(
+    () => typeof document !== "undefined" && document.hidden
+  );
+  const wakeTimerRef = useRef<number | undefined>(undefined);
+
+  const wakeCanvas = useCallback((durationMs = 2200) => {
+    setAnimWake(true);
+    clearTimeout(wakeTimerRef.current);
+    wakeTimerRef.current = window.setTimeout(() => {
+      setAnimWake(false);
+    }, durationMs);
+  }, []);
+
+  useEffect(() => {
+    const onVis = () => setDocHidden(document.hidden);
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      document.removeEventListener("visibilitychange", onVis);
+      clearTimeout(wakeTimerRef.current);
+    };
+  }, []);
+
+  // Wake for 14s whenever an AI agent is active or any live vault event arrives so orbital beacons, pulses, and signal dots animate smoothly
+  useEffect(() => {
+    if (activityLen > 0 || Object.keys(agents).length > 0) {
+      wakeCanvas(14000);
+    }
+  }, [agents, activityLen, wakeCanvas]);
+
+  // Brief wake (1.8s) on UI state changes so hover/selection/cluster/color repaints are always instant
+  useEffect(() => {
+    wakeCanvas(1800);
+  }, [openId, graphVersion, showClusters, colorGroups, pathNodes, filters, localDepth, timePct, wakeCanvas]);
+
+  const isLive =
+    !docHidden &&
+    (animWake ||
+      hoverId !== null ||
+      hoverLinkKey !== null ||
+      linkMode ||
+      linkSourceId !== null);
 
   // Persist current node positions + pinned states to vault/.brain/layout.json
   const persistLayoutSoon = useCallback(() => {
@@ -2150,7 +2195,7 @@ export default function GraphView() {
         height={size.height}
         graphData={graphData}
         backgroundColor="rgba(0,0,0,0)"
-        autoPauseRedraw={true}
+        autoPauseRedraw={!isLive}
         onRenderFramePre={paintClusters}
         nodeCanvasObject={paintNode}
         nodePointerAreaPaint={paintNodePointerArea}
