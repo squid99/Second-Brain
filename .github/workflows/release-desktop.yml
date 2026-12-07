@@ -1,0 +1,60 @@
+name: Build & Release Desktop App
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "frontend/**"
+      - "src-tauri/**"
+      - ".github/workflows/release-desktop.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build frontend SPA
+        working-directory: frontend
+        run: |
+          npm install
+          npm run build
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Build Tauri desktop executable
+        working-directory: src-tauri
+        run: cargo build --release
+
+      - name: Prepare release binary
+        shell: pwsh
+        run: Copy-Item "src-tauri/target/release/second-brain-desktop.exe" "Second-Brain-Desktop.exe"
+
+      - name: Publish to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Second Brain Desktop (Latest)
+          body: |
+            Automated Windows desktop build of **Second Brain** (Tauri v2).
+            Download `Second-Brain-Desktop.exe` below and run it directly — no Rust or Visual Studio required.
+          files: Second-Brain-Desktop.exe
+          make_latest: true

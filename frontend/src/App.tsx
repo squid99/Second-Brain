@@ -363,14 +363,15 @@ export default function App() {
                   notify("⬇ Downloading Desktop App", "Second-Brain-Desktop.exe (Tauri v2)", "success");
                   window.location.href = "/api/desktop/download";
                 } else {
-                  window.open("https://github.com/squid99/Second-Brain", "_blank", "noopener");
+                  notify("⬇ Downloading Desktop App", "Second-Brain-Desktop.exe (GitHub Release)", "success");
+                  window.open(
+                    "https://github.com/squid99/Second-Brain/releases/latest/download/Second-Brain-Desktop.exe",
+                    "_blank",
+                    "noopener"
+                  );
                 }
               }}
-              title={
-                desktopExeReady
-                  ? "Download the native Windows Tauri desktop app (.exe)"
-                  : "Get the Second Brain desktop app on GitHub"
-              }
+              title="Download the native Windows Tauri desktop app (.exe)"
             >
               ⬇ App
             </button>
