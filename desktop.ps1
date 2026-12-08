@@ -2,10 +2,26 @@
 .SYNOPSIS
     Launches Second Brain as a Native Borderless Desktop App Window (WebView2 / Edge App Mode or Tauri)
     with a hidden background Python backend process.
+    Use -Restart to cleanly stop any running Second Brain app and backend on port 8765 before launching.
 #>
+param(
+    [switch]$Restart
+)
 $ErrorActionPreference = "Stop"
 $Root = $PSScriptRoot
 Set-Location $Root
+
+if ($Restart) {
+    Write-Host "[Second Brain] Stopping existing app and backend..." -ForegroundColor Yellow
+    Get-Process -Name "second-brain-desktop" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    $conns = Get-NetTCPConnection -LocalPort 8765 -State Listen -ErrorAction SilentlyContinue
+    foreach ($c in $conns) {
+        if ($c.OwningProcess -gt 0) {
+            Stop-Process -Id $c.OwningProcess -Force -ErrorAction SilentlyContinue
+        }
+    }
+    Start-Sleep -Milliseconds 600
+}
 
 # 1. Ensure venv & frontend dist exist
 if (-not (Test-Path "$Root\.venv\Scripts\python.exe")) {
