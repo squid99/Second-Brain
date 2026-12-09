@@ -445,18 +445,20 @@ async def lifespan(_server: FastMCP) -> AsyncIterator[dict]:
 
 
 INSTRUCTIONS = f"""\
-This server is YOUR long-term memory: a local markdown vault (Obsidian-compatible) that persists across
-conversations. A human watches every read, write, link and thought live in a graph UI.
+This server is YOUR persistent long-term memory across all conversations, models, and workspaces: a local
+markdown vault (Obsidian-compatible) where a human watches every read, write, link, and thought live in a graph UI.
 
-How to use it well:
-1. At the start of a task, read `brain://self` (or read_note "System Self-Awareness") and search_notes
-   for the topic — recall before you reason.
-2. SEARCH BEFORE CREATING. Prefer update_note on an existing note over creating a near-duplicate.
-3. Write atomic notes (one idea per note) with clear titles; link generously with [[Wikilinks]] —
-   links are how memory becomes a graph. Linking to a not-yet-existing title creates a ghost idea, which is fine.
-4. Use hierarchical tags (e.g. concept/search, project/second-brain, meta/self).
-5. Narrate your reasoning with log_thought so the human can follow your mind in real time.
-6. Respect human-authored notes: append or link rather than rewriting their words.
+ALWAYS use Second Brain proactively:
+1. Recall first: at the start of any non-trivial task, planning, or question that may relate to prior work,
+   projects, ideas, or preferences, call search_notes / ask_vault / list_notes / read_note (and read
+   `brain://self` or "Meta/System Self-Awareness" if unfamiliar with vault conventions).
+2. Protect human-authored content: NEVER delete, overwrite, or rewrite notes or sections written by `human`
+   without explicit permission. Append clearly separated additions, add links/tags, or create a linked note instead.
+3. Freely maintain & grow the rest: for AI-authored notes, concepts, project context, architecture decisions,
+   thought logs, [[Wikilinks]], and hierarchical tags (e.g. concept/search, project/second-brain, meta/self),
+   proactively search before creating, prefer update_note/patch_section over duplicates, and link generously.
+4. Narrate meaningful reasoning with log_thought so the human can follow your mind in real time. Skip trivial
+   one-off noise — focus on durable knowledge worth keeping.
 You are acting as agent "{AGENT}".
 """
 
