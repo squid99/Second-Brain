@@ -66,13 +66,19 @@ class BrainError(Exception):
 class Brain:
     def __init__(self) -> None:
         self._client: httpx.AsyncClient | None = None
+        self._local_client: httpx.AsyncClient | None = None
+        self._local_lifespan: Any = None
         self._ready = False
+        self._offline_mode = False
+        self._last_health_check = 0.0
         self._spawned = False
         self._session_started = False
         self._lock = asyncio.Lock()
 
     @property
     def client(self) -> httpx.AsyncClient:
+        if self._offline_mode and self._local_client is not None:
+            return self._local_client
         if self._client is None:
             self._client = httpx.AsyncClient(base_url=API, timeout=30.0)
         return self._client
@@ -97,10 +103,39 @@ class Brain:
 
     async def _healthy(self) -> bool:
         try:
-            r = await self.client.get("/health", timeout=2.0)
+            if self._client is None:
+                self._client = httpx.AsyncClient(base_url=API, timeout=30.0)
+            r = await self._client.get("/health", timeout=0.6)
             return r.status_code == 200
         except httpx.HTTPError:
             return False
+
+    async def _ensure_local_client(self) -> None:
+        if self._local_client is not None:
+            return
+        backend_dir = str(ROOT / "backend")
+        if backend_dir not in sys.path:
+            sys.path.insert(0, backend_dir)
+        from brain.api import create_app  # noqa: PLC0415
+        from brain.config import Settings  # noqa: PLC0415
+
+        # Use lightweight TF-IDF + SQLite FTS5 in direct-vault mode so no port is opened and RAM stays tiny
+        s = Settings(
+            root=ROOT,
+            vault=Path(os.environ.get("BRAIN_VAULT", str(ROOT / "vault"))),
+            embedder=os.environ.get("BRAIN_OFFLINE_EMBEDDER", "tfidf"),
+            index_in_background=False,
+        )
+        local_app = create_app(s)
+        cm = local_app.router.lifespan_context(local_app)
+        await cm.__aenter__()
+        self._local_lifespan = cm
+        self._local_client = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=local_app),
+            base_url="http://127.0.0.1:8765/api",
+            timeout=30.0,
+        )
+        log.info("Second Brain server is closed — using zero-port direct-vault mode on %s", s.vault)
 
     def _spawn_backend(self) -> None:
         host = (urlparse(BRAIN_API).hostname or "").lower()
@@ -141,15 +176,23 @@ class Brain:
         logf.close()
 
     async def ensure_ready(self) -> None:
+        # Periodically check if the desktop app / server was opened so we seamlessly upgrade to live HTTP animations
+        now = time.monotonic()
+        if self._ready and self._offline_mode and (now - self._last_health_check) > 5.0:
+            self._last_health_check = now
+            if await self._healthy():
+                self._offline_mode = False
+                log.info("Second Brain server detected on %s — switched to live mode", BRAIN_API)
+            return
         if self._ready:
             return
         async with self._lock:
             if self._ready:
                 return
-            if not await self._healthy():
-                if self._spawned:
-                    # Allow re-spawning if a previously started backend was closed/restarted
-                    self._spawned = False
+            self._last_health_check = time.monotonic()
+            if await self._healthy():
+                self._offline_mode = False
+            elif os.environ.get("BRAIN_AUTOSPAWN") == "1":
                 self._spawned = True
                 self._spawn_backend()
                 deadline = time.monotonic() + HEALTH_TIMEOUT_S
@@ -162,6 +205,11 @@ class Brain:
                         f"Started the backend but /health did not answer within {HEALTH_TIMEOUT_S:.0f}s. "
                         f"Check {ROOT / 'vault' / '.brain' / 'backend.log'}."
                     )
+                self._offline_mode = False
+            else:
+                # Default: Zero-port direct-vault mode (writes notes & activity.jsonl directly without booting port 8765)
+                await self._ensure_local_client()
+                self._offline_mode = True
             self._ready = True
             if not self._session_started:
                 self._session_started = True
@@ -175,10 +223,10 @@ class Brain:
                     log.warning("agent.session start failed: %s", e)
 
     async def end_session(self) -> None:
-        if not self._session_started or self._client is None:
+        if not self._session_started:
             return
         try:
-            await self._client.post(
+            await self.client.post(
                 "/telemetry",
                 json={"type": "agent.session", "payload": {"state": "end", "agent": AGENT}},
                 headers={"X-Actor": f"ai:{AGENT}", "X-Session-Id": SESSION_ID},
@@ -187,8 +235,18 @@ class Brain:
         except Exception as e:  # noqa: BLE001
             log.debug("agent.session end failed: %s", e)
         finally:
-            await self._client.aclose()
-            self._client = None
+            if self._client is not None:
+                await self._client.aclose()
+                self._client = None
+            if self._local_client is not None:
+                await self._local_client.aclose()
+                self._local_client = None
+            if self._local_lifespan is not None:
+                try:
+                    await self._local_lifespan.__aexit__(None, None, None)
+                except Exception:
+                    pass
+                self._local_lifespan = None
 
     # ---- requests ------------------------------------------------------------
 
@@ -200,8 +258,10 @@ class Brain:
         try:
             r = await self.client.request(method, path, params=params, json=json, headers=self.headers())
         except httpx.ConnectError:
-            self._ready = False
-            raise BrainError(f"Lost connection to the backend at {BRAIN_API}. Try again in a moment.")
+            # Server was closed mid-session: seamlessly fall back to zero-port direct-vault mode!
+            await self._ensure_local_client()
+            self._offline_mode = True
+            r = await self.client.request(method, path, params=params, json=json, headers=self.headers())
         except httpx.HTTPError as e:
             raise BrainError(f"HTTP error talking to the backend: {e}")
         if r.status_code >= 400:
