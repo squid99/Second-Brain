@@ -45,7 +45,11 @@ class SearchStore:
         # Deduplicated vector storage: only float16 arrays per note until stacked into self._mat (float16)
         self._vecs: dict[str, np.ndarray] = {}
         self._lock = threading.RLock()
-        self._q: queue.Queue = queue.Queue()
+        # Coalescing debounced work queue: note_id -> (op, args, monotonic_ts)
+        self._pending: dict[str, tuple[str, tuple, float]] = {}
+        self._cv = threading.Condition()
+        self._busy = False
+        self._debounce_s = 0.2
         self._dirty = True
         self._mat = np.zeros((0, 1), dtype=np.float16)
         self._owners: list[tuple[str, int]] = []
@@ -65,37 +69,68 @@ class SearchStore:
         if self._thread is None:
             self._upsert(note_id, title, body, hash_)
         else:
-            self._q.put(("upsert", note_id, title, body, hash_))
+            import time
+            with self._cv:
+                self._pending[note_id] = ("upsert", (note_id, title, body, hash_), time.monotonic())
+                self._cv.notify()
 
     def enqueue_remove(self, note_id: str) -> None:
         if self._thread is None:
             self._remove(note_id)
         else:
-            self._q.put(("remove", note_id))
+            import time
+            with self._cv:
+                self._pending[note_id] = ("remove", (note_id,), time.monotonic())
+                self._cv.notify()
 
     def wait_idle(self, timeout: float = 30) -> None:
         """Test helper: block until queue drained and initial sync finished."""
         import time
         end = time.time() + timeout
-        while time.time() < end and (self.status["state"] == "indexing" or not self._q.empty()):
+        while time.time() < end:
+            with self._cv:
+                idle = (self.status["state"] != "indexing") and (not self._pending) and (not self._busy)
+            if idle:
+                break
             time.sleep(0.02)
         time.sleep(0.05)
 
     def _run(self, snapshot) -> None:
+        import time
         try:
             self._init(snapshot)
         except Exception as e:  # noqa: BLE001
             log.exception("indexer init failed")
             self._set_status(state="error", message=str(e), final=True)
         while True:
-            item = self._q.get()
+            batch: list[tuple[str, tuple]] = []
+            with self._cv:
+                while not self._pending:
+                    self._cv.wait()
+                while True:
+                    now = time.monotonic()
+                    ready_keys = [k for k, (_, _, ts) in self._pending.items() if now - ts >= self._debounce_s]
+                    if ready_keys:
+                        for k in ready_keys:
+                            op, args, _ = self._pending.pop(k)
+                            batch.append((op, args))
+                        self._busy = True
+                        break
+                    soonest = min(ts for _, _, ts in self._pending.values())
+                    wait_s = max(0.01, self._debounce_s - (now - soonest))
+                    self._cv.wait(timeout=wait_s)
             try:
-                if item[0] == "upsert":
-                    self._upsert(*item[1:])
-                else:
-                    self._remove(item[1])
-            except Exception:  # noqa: BLE001
-                log.exception("index op failed: %s", item[:2])
+                for op, args in batch:
+                    try:
+                        if op == "upsert":
+                            self._upsert(*args)
+                        else:
+                            self._remove(args[0])
+                    except Exception:  # noqa: BLE001
+                        log.exception("index op failed: %s %s", op, args[0])
+            finally:
+                with self._cv:
+                    self._busy = False
 
     def _set_status(self, final: bool = False, **kw) -> None:
         self.status.update(kw)
@@ -104,9 +139,10 @@ class SearchStore:
     def _db(self) -> sqlite3.Connection:
         if not hasattr(self, "_conn"):
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
-            self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
+            self._conn = sqlite3.connect(self.db_path, timeout=15.0, check_same_thread=False)
             self._conn.execute("PRAGMA journal_mode=WAL;")
             self._conn.execute("PRAGMA synchronous=NORMAL;")
+            self._conn.execute("PRAGMA busy_timeout=5000;")
             self._conn.executescript(
                 "CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);"
                 "CREATE TABLE IF NOT EXISTS notes(id TEXT PRIMARY KEY, hash TEXT, title TEXT);"

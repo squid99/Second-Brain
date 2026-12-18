@@ -50,6 +50,7 @@ class VaultService:
         self.token_file = vault / ".brain" / "secret.token"
         self.index = LinkIndex()
         self.lock = threading.RLock()
+        self._self_writes: dict[str, tuple[int, int]] = {}
         self.ai_policy: str = self._load_policy()
         self.secret_token: str = self._ensure_token()
 
@@ -219,6 +220,7 @@ class VaultService:
         else:
             os.replace(tmp, p)
         st = p.stat()
+        self._self_writes[note_id] = (st.st_mtime_ns, st.st_size)
         return parse_note(note_id, content, st.st_ctime, st.st_mtime)
 
     @staticmethod
@@ -708,6 +710,15 @@ class VaultService:
             validate_id(nid)
         except ValueError:
             return
+        # Fast-path skip for our own recent writes before taking self.lock or reading the file
+        sig = self._self_writes.get(nid)
+        if sig is not None:
+            try:
+                st = self._file(nid).stat()
+                if (st.st_mtime_ns, st.st_size) == sig:
+                    return
+            except OSError:
+                pass
         with self.lock:
             old = self.index.get(nid)
             exists = self._file(nid).exists()

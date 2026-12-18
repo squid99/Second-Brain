@@ -119,12 +119,14 @@ class Brain:
         from brain.api import create_app  # noqa: PLC0415
         from brain.config import Settings  # noqa: PLC0415
 
-        # Use lightweight TF-IDF + SQLite FTS5 in direct-vault mode so no port is opened and RAM stays tiny
+        # Use lightweight TF-IDF + SQLite FTS5 in direct-vault mode so no port is opened,
+        # writes return immediately (<50ms), and indexing runs debounced in the background.
         s = Settings(
             root=ROOT,
             vault=Path(os.environ.get("BRAIN_VAULT", str(ROOT / "vault"))),
             embedder=os.environ.get("BRAIN_OFFLINE_EMBEDDER", "tfidf"),
-            index_in_background=False,
+            watch=False,
+            index_in_background=True,
         )
         local_app = create_app(s)
         cm = local_app.router.lifespan_context(local_app)
