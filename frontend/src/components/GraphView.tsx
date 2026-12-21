@@ -58,40 +58,40 @@ function roundRectPath(
 
 const CLUSTER_PALETTE: Record<string, { fill: string; stroke: string; label: string }> = {
   Concepts: {
-    fill: "rgba(34, 211, 238, 0.055)",
-    stroke: "rgba(34, 211, 238, 0.18)",
-    label: "rgba(34, 211, 238, 0.55)",
+    fill: "rgba(228, 228, 231, 0.032)",
+    stroke: "rgba(212, 212, 216, 0.14)",
+    label: "rgba(212, 212, 216, 0.52)",
   },
   Projects: {
-    fill: "rgba(167, 139, 250, 0.06)",
-    stroke: "rgba(167, 139, 250, 0.2)",
-    label: "rgba(167, 139, 250, 0.6)",
+    fill: "rgba(161, 161, 170, 0.038)",
+    stroke: "rgba(161, 161, 170, 0.16)",
+    label: "rgba(228, 228, 231, 0.58)",
   },
   Meta: {
-    fill: "rgba(94, 234, 212, 0.055)",
-    stroke: "rgba(94, 234, 212, 0.18)",
-    label: "rgba(94, 234, 212, 0.55)",
+    fill: "rgba(113, 113, 122, 0.035)",
+    stroke: "rgba(161, 161, 170, 0.14)",
+    label: "rgba(161, 161, 170, 0.52)",
   },
   Inbox: {
-    fill: "rgba(251, 191, 36, 0.05)",
-    stroke: "rgba(251, 191, 36, 0.18)",
-    label: "rgba(251, 191, 36, 0.55)",
+    fill: "rgba(244, 244, 245, 0.028)",
+    stroke: "rgba(212, 212, 216, 0.13)",
+    label: "rgba(212, 212, 216, 0.48)",
   },
 };
 
 function clusterStyle(name: string) {
   return (
     CLUSTER_PALETTE[name] ?? {
-      fill: "rgba(148, 163, 184, 0.04)",
-      stroke: "rgba(148, 163, 184, 0.14)",
-      label: "rgba(148, 163, 184, 0.45)",
+      fill: "rgba(161, 161, 170, 0.028)",
+      stroke: "rgba(161, 161, 170, 0.12)",
+      label: "rgba(161, 161, 170, 0.45)",
     }
   );
 }
 
-// Compute consistent visual node radius
+// Compute consistent visual node radius (refined smaller constellation dots)
 function nodeRadius(n: GraphNode): number {
-  return 5.5 + Math.sqrt(Math.max(0, n.degree || 0)) * 2.1;
+  return 3.2 + Math.sqrt(Math.max(0, n.degree || 0)) * 1.25;
 }
 
 // Custom pairwise collision + minimum separation force so node labels never stack
@@ -1017,17 +1017,17 @@ export default function GraphView() {
         ctx.stroke();
       }
 
-      // 5. Node core
+      // 5. Node core — sleek RAM-friendly monochrome grayscale (no per-node radial gradients)
       const customColor = !n.ghost ? matchColorGroup(n, colorGroups) : null;
       if (n.ghost) {
-        ctx.fillStyle = "rgba(15, 23, 42, 0.55)";
+        ctx.fillStyle = "rgba(24, 24, 27, 0.72)";
         ctx.beginPath();
         ctx.arc(x, y, r, 0, Math.PI * 2);
         ctx.fill();
 
-        ctx.strokeStyle = "rgba(148, 163, 184, 0.55)";
-        ctx.lineWidth = 1.15 / Math.sqrt(globalScale);
-        ctx.setLineDash([2.5, 2.5]);
+        ctx.strokeStyle = "rgba(113, 113, 122, 0.55)";
+        ctx.lineWidth = 1.0 / Math.sqrt(globalScale);
+        ctx.setLineDash([2.2, 2.2]);
         ctx.beginPath();
         ctx.arc(x, y, r, 0, Math.PI * 2);
         ctx.stroke();
@@ -1037,101 +1037,69 @@ export default function GraphView() {
         ctx.beginPath();
         ctx.arc(x, y, r, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = "#ffffff";
-        ctx.lineWidth = 0.9 / Math.sqrt(globalScale);
-        ctx.beginPath();
-        ctx.arc(x, y, r + 1.3, 0, Math.PI * 2);
-        ctx.stroke();
-      } else if (n.author === "ai") {
-        // LOD scaling: skip expensive multi-stop radial gradients when zoomed far out
-        if (globalScale >= 0.45) {
-          const breathe = 1 + 0.08 * Math.sin(now * 0.0025 + (n.degree || 1));
-          const grad = ctx.createRadialGradient(x, y, 0, x, y, r * 2.1 * breathe);
-          grad.addColorStop(0, "rgba(167, 139, 250, 0.38)");
-          grad.addColorStop(1, "rgba(167, 139, 250, 0)");
-          ctx.fillStyle = grad;
-          ctx.beginPath();
-          ctx.arc(x, y, r * 2.1 * breathe, 0, Math.PI * 2);
-          ctx.fill();
-
-          const coreGrad = ctx.createRadialGradient(x - r * 0.25, y - r * 0.25, 0, x, y, r);
-          coreGrad.addColorStop(0, "#ddd6fe");
-          coreGrad.addColorStop(0.55, "#a78bfa");
-          coreGrad.addColorStop(1, "#7c3aed");
-          ctx.fillStyle = coreGrad;
-        } else {
-          ctx.fillStyle = "#a78bfa";
-        }
-        ctx.beginPath();
-        ctx.arc(x, y, r, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.strokeStyle = "rgba(221, 214, 254, 0.72)";
-        ctx.lineWidth = 0.95 / Math.sqrt(globalScale);
-        ctx.beginPath();
-        ctx.arc(x, y, r + 1.4, 0, Math.PI * 2);
-        ctx.stroke();
-      } else {
-        if (globalScale >= 0.45) {
-          const grad = ctx.createRadialGradient(x, y, 0, x, y, r * 1.85);
-          grad.addColorStop(0, "rgba(94, 234, 212, 0.28)");
-          grad.addColorStop(1, "rgba(94, 234, 212, 0)");
-          ctx.fillStyle = grad;
-          ctx.beginPath();
-          ctx.arc(x, y, r * 1.85, 0, Math.PI * 2);
-          ctx.fill();
-
-          const coreGrad = ctx.createRadialGradient(x - r * 0.25, y - r * 0.25, 0, x, y, r);
-          coreGrad.addColorStop(0, "#ffffff");
-          coreGrad.addColorStop(0.6, "#ccfbf1");
-          coreGrad.addColorStop(1, "#5eead4");
-          ctx.fillStyle = coreGrad;
-        } else {
-          ctx.fillStyle = "#5eead4";
-        }
-        ctx.beginPath();
-        ctx.arc(x, y, r, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.strokeStyle = "rgba(94, 234, 212, 0.65)";
-        ctx.lineWidth = 0.95 / Math.sqrt(globalScale);
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.7)";
+        ctx.lineWidth = 0.85 / Math.sqrt(globalScale);
         ctx.beginPath();
         ctx.arc(x, y, r + 1.1, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (n.author === "ai") {
+        // AI-authored node: brushed silver-graphite core + crisp light-gray hairline ring
+        ctx.fillStyle = "#a1a1aa";
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = "rgba(228, 228, 231, 0.52)";
+        ctx.lineWidth = 0.85 / Math.sqrt(globalScale);
+        ctx.beginPath();
+        ctx.arc(x, y, r + 1.15, 0, Math.PI * 2);
+        ctx.stroke();
+      } else {
+        // Human-authored node: crisp chalk-white core + subtle slate ring
+        ctx.fillStyle = "#f4f4f5";
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = "rgba(161, 161, 170, 0.45)";
+        ctx.lineWidth = 0.8 / Math.sqrt(globalScale);
+        ctx.beginPath();
+        ctx.arc(x, y, r + 0.95, 0, Math.PI * 2);
         ctx.stroke();
       }
 
       // 6. Open note white ring + hover grab ring + active link-source ring + path ring
       if (isOnPath || isLinkSource || openId === n.id || isHovered) {
         ctx.strokeStyle = isOnPath
-          ? "#fbbf24"
+          ? "#ffffff"
           : isLinkSource
-          ? "#22d3ee"
+          ? "#e4e4e7"
           : openId === n.id
           ? "#ffffff"
-          : "rgba(34, 211, 238, 0.85)";
+          : "rgba(228, 228, 231, 0.82)";
         ctx.lineWidth =
-          (isOnPath || isLinkSource ? 2.4 : openId === n.id ? 1.9 : 1.5) /
+          (isOnPath || isLinkSource ? 2.0 : openId === n.id ? 1.65 : 1.25) /
           Math.sqrt(globalScale);
         ctx.beginPath();
-        ctx.arc(x, y, r + 3.4, 0, Math.PI * 2);
+        ctx.arc(x, y, r + 2.8, 0, Math.PI * 2);
         ctx.stroke();
       }
 
       // Pinned indicator dot at top-right of node
       if (n.fx !== undefined) {
-        ctx.fillStyle = "#fbbf24";
+        ctx.fillStyle = "#e4e4e7";
         ctx.beginPath();
-        ctx.arc(x + r * 0.85, y - r * 0.85, 2.2 / Math.sqrt(globalScale), 0, Math.PI * 2);
+        ctx.arc(x + r * 0.85, y - r * 0.85, 1.8 / Math.sqrt(globalScale), 0, Math.PI * 2);
         ctx.fill();
       }
 
       // 7. Live AI Agent Presence Beacon directly on the node
       if (nodeAgents && nodeAgents.length > 0) {
-        const orbitR = r + 5.2;
+        const orbitR = r + 4.4;
         const rot = (now * 0.002) % (Math.PI * 2);
-        ctx.strokeStyle = "rgba(34, 211, 238, 0.85)";
-        ctx.lineWidth = 1.4 / Math.sqrt(globalScale);
-        ctx.setLineDash([4 / Math.sqrt(globalScale), 3 / Math.sqrt(globalScale)]);
+        ctx.strokeStyle = "rgba(250, 250, 250, 0.88)";
+        ctx.lineWidth = 1.25 / Math.sqrt(globalScale);
+        ctx.setLineDash([3.5 / Math.sqrt(globalScale), 2.8 / Math.sqrt(globalScale)]);
         ctx.beginPath();
         ctx.arc(x, y, orbitR, rot, rot + Math.PI * 1.65);
         ctx.stroke();
@@ -1150,9 +1118,9 @@ export default function GraphView() {
         const boxY = y - orbitR - boxH - 2.5 / Math.sqrt(globalScale);
 
         roundRectPath(ctx, boxX, boxY, boxW, boxH, 3.5 / Math.sqrt(globalScale));
-        ctx.fillStyle = "rgba(18, 16, 36, 0.94)";
+        ctx.fillStyle = "rgba(9, 9, 11, 0.94)";
         ctx.fill();
-        ctx.strokeStyle = "rgba(34, 211, 238, 0.7)";
+        ctx.strokeStyle = "rgba(212, 212, 216, 0.65)";
         ctx.lineWidth = 0.9 / Math.sqrt(globalScale);
         ctx.stroke();
 
@@ -1277,49 +1245,45 @@ export default function GraphView() {
 
       if (isAnimating && animStart !== undefined) {
         const t = (now - animStart) / ANIM.link;
-        ctx.strokeStyle = `rgba(167, 139, 250, ${0.9 * (1 - t * 0.45)})`;
-        ctx.lineWidth = 2.4 / Math.sqrt(globalScale);
+        ctx.strokeStyle = `rgba(244, 244, 245, ${0.85 * (1 - t * 0.45)})`;
+        ctx.lineWidth = 2.0 / Math.sqrt(globalScale);
         ctx.beginPath();
         ctx.moveTo(sx, sy);
         ctx.quadraticCurveTo(cx, cy, tx, ty);
         ctx.stroke();
 
         const [px, py] = quadBezier(sx, sy, cx, cy, tx, ty, t);
-        const pr = 3.5 / Math.sqrt(globalScale);
-        const pGrad = ctx.createRadialGradient(px, py, 0, px, py, pr * 2.4);
-        pGrad.addColorStop(0, "#ffffff");
-        pGrad.addColorStop(0.4, "#ddd6fe");
-        pGrad.addColorStop(1, "rgba(167, 139, 250, 0)");
-        ctx.fillStyle = pGrad;
+        const pr = 2.8 / Math.sqrt(globalScale);
+        ctx.fillStyle = "#ffffff";
         ctx.beginPath();
-        ctx.arc(px, py, pr * 2.4, 0, Math.PI * 2);
+        ctx.arc(px, py, pr, 0, Math.PI * 2);
         ctx.fill();
       } else {
         const isAI = l.by === "ai";
         ctx.strokeStyle = isHoverLink
-          ? "rgba(248, 113, 113, 0.95)"
+          ? "rgba(248, 113, 113, 0.9)"
           : isPathEdge
-          ? "rgba(251, 191, 36, 0.92)"
+          ? "rgba(255, 255, 255, 0.92)"
           : isAI
           ? connectedToHover
-            ? "rgba(167, 139, 250, 0.85)"
+            ? "rgba(228, 228, 231, 0.78)"
             : connectedToOpen
-            ? "rgba(167, 139, 250, 0.55)"
-            : "rgba(167, 139, 250, 0.34)"
+            ? "rgba(212, 212, 216, 0.48)"
+            : "rgba(161, 161, 170, 0.24)"
           : connectedToHover
-          ? "rgba(94, 234, 212, 0.8)"
+          ? "rgba(244, 244, 245, 0.8)"
           : connectedToOpen
-          ? "rgba(94, 234, 212, 0.45)"
-          : "rgba(148, 163, 184, 0.24)";
+          ? "rgba(228, 228, 231, 0.46)"
+          : "rgba(113, 113, 122, 0.22)";
 
         ctx.lineWidth =
           (isPathEdge
-            ? 2.2
+            ? 1.9
             : connectedToHover
-            ? 1.65
+            ? 1.35
             : connectedToOpen
-            ? 1.25
-            : 0.95) / Math.sqrt(globalScale);
+            ? 1.05
+            : 0.75) / Math.sqrt(globalScale);
         ctx.beginPath();
         ctx.moveTo(sx, sy);
         ctx.quadraticCurveTo(cx, cy, tx, ty);
