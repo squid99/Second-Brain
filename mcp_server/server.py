@@ -258,12 +258,20 @@ class Brain:
         if params:
             params = {k: v for k, v in params.items() if v is not None}
         try:
-            r = await self.client.request(method, path, params=params, json=json, headers=self.headers())
+            r = await asyncio.wait_for(
+                self.client.request(method, path, params=params, json=json, headers=self.headers()),
+                timeout=20.0,
+            )
+        except asyncio.TimeoutError:
+            raise BrainError(f"Second Brain request timed out after 20s ({method} {path}).")
         except httpx.ConnectError:
             # Server was closed mid-session: seamlessly fall back to zero-port direct-vault mode!
             await self._ensure_local_client()
             self._offline_mode = True
-            r = await self.client.request(method, path, params=params, json=json, headers=self.headers())
+            r = await asyncio.wait_for(
+                self.client.request(method, path, params=params, json=json, headers=self.headers()),
+                timeout=20.0,
+            )
         except httpx.HTTPError as e:
             raise BrainError(f"HTTP error talking to the backend: {e}")
         if r.status_code >= 400:

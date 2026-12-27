@@ -138,11 +138,16 @@ class SearchStore:
 
     def _db(self) -> sqlite3.Connection:
         if not hasattr(self, "_conn"):
-            self.db_path.parent.mkdir(parents=True, exist_ok=True)
-            self._conn = sqlite3.connect(self.db_path, timeout=15.0, check_same_thread=False)
-            self._conn.execute("PRAGMA journal_mode=WAL;")
-            self._conn.execute("PRAGMA synchronous=NORMAL;")
-            self._conn.execute("PRAGMA busy_timeout=5000;")
+            if self.spec == "tfidf":
+                # Non-persistent TF-IDF mode: use in-memory SQLite so multiple zero-port MCP
+                # processes never lock or wipe the desktop app's persisted vector index.sqlite
+                self._conn = sqlite3.connect(":memory:", check_same_thread=False)
+            else:
+                self.db_path.parent.mkdir(parents=True, exist_ok=True)
+                self._conn = sqlite3.connect(self.db_path, timeout=15.0, check_same_thread=False)
+                self._conn.execute("PRAGMA journal_mode=WAL;")
+                self._conn.execute("PRAGMA synchronous=NORMAL;")
+                self._conn.execute("PRAGMA busy_timeout=5000;")
             self._conn.executescript(
                 "CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);"
                 "CREATE TABLE IF NOT EXISTS notes(id TEXT PRIMARY KEY, hash TEXT, title TEXT);"
@@ -303,6 +308,11 @@ class SearchStore:
         q = q.strip()
         if not q:
             return []
+        if self.status.get("state") == "indexing" and self._thread is not None:
+            import time
+            deadline = time.monotonic() + 3.0
+            while self.status.get("state") == "indexing" and time.monotonic() < deadline:
+                time.sleep(0.02)
         qvec = self.embedder.embed_query(q) if (self.embedder and mode != "keyword") else None
         with self._lock:
             self._refresh()
